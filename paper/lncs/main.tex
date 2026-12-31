@@ -1,0 +1,402 @@
+\documentclass[runningheads]{llncs}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,graphicx,float,xcolor,tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdfauthor={Erfan Mohammadpour, Niki Mahdian, Athena Abdi},pdftitle={MARGO: Meta-Learning for Queue-Aware Task Offloading in Vehicular Edge Computing},pdfsubject={Draft research manuscript}}
+\definecolor{ink}{gray}{0.0}
+\definecolor{accent}{gray}{0.16}
+\newcommand{\sd}[2]{#1\ensuremath{\,\pm\,#2}}
+\newcommand{\tabnote}[1]{\par\smallskip\begin{minipage}{\linewidth}\footnotesize #1\end{minipage}}
+\newcommand{\E}{\mathbb E}
+\setlength{\emergencystretch}{1.5em}
+\ifdefined\printversion
+  \newcommand{\plotfile}[1]{#1_bw.pdf}
+\else
+  \newcommand{\plotfile}[1]{#1.pdf}
+\fi
+\begin{document}
+\title{MARGO: Meta-Learning for Queue-Aware\texorpdfstring{\\}{ }Task Offloading in Vehicular Edge Computing}
+\titlerunning{MARGO}
+\author{\href{mailto:e.mohammadpour1@email.kntu.ac.ir}{Erfan Mohammadpour} \and \href{mailto:n.mahdian@email.kntu.ac.ir}{Niki Mahdian} \and \href{https://scholar.google.com/citations?user=FRA7uFMAAAAJ\&hl=en}{Athena Abdi}}
+\authorrunning{E. Mohammadpour et al.}
+\institute{\textit{Draft manuscript}}
+\maketitle
+\begin{abstract}
+Offloading a subtask to a faster processor can delay an application when the transfer occupies a link needed by another branch of the computation. We study how a vehicle can schedule dependent subtasks across its own processor, an edge server and a nearby vehicle. We propose MARGO, a meta-reinforcement learning framework that learns an initial policy across workloads and adapts it to a known collection of application graphs. A graph encoder represents each subtask's position along dependency paths. A recurrent decoder tracks seven processing and communication queues. During adaptation, the policy learns to imitate the best schedule found for each graph. Across five simulated workloads, schedules sampled after 100 updates averaged 638.49~s, compared with 651.38~s for critic-based proximal policy optimization from the same checkpoint and 655.42~s for greedy scheduling. At a budget of 1,100 schedule evaluations per graph, the best schedules retained during adaptation averaged 636.32~s, compared with 643.19~s for local search. Local search produced shorter schedules on every workload when the helper vehicle was unavailable. Although training minimized makespan alone, sampled schedules used 1.56\% less modelled vehicle-side energy than greedy scheduling on average. The five workloads were excluded from meta-training but informed checkpoint selection.
+\keywords{Task offloading \and Meta-reinforcement learning \and Vehicular edge computing \and DAG scheduling}
+\end{abstract}
+\section{Introduction}
+
+Modern vehicles run applications such as pattern recognition, perception and autonomous driving that require substantial computing resources and are sensitive to latency~\cite{r55}. The onboard processor of a single vehicle has limited capacity. Running every stage of an application locally can delay the result beyond the point at which it is useful. Vehicular edge computing (VEC) gives vehicles access to mobile edge computing (MEC) servers at roadside units and allows nearby vehicles with spare capacity to take part in the computation~\cite{r7,r8}.
+
+The time spent transferring data can offset the gain from a faster processor. In particular, the rate of a vehicle-to-infrastructure (V2I) link falls when other vehicles transmit on the same channel. The structure of the application also matters. Many applications consist of interdependent subtasks~\cite{r25}, usually represented as a directed acyclic graph (DAG) in which a subtask can start only after its predecessors have finished.
+
+For each subtask, the requesting vehicle must decide whether to run it locally, send it to the MEC server over the V2I link, or offload it to a helper vehicle over a vehicle-to-vehicle (V2V) link~\cite{r8,r9}. With dependent subtasks, one decision constrains the next. A remote placement may save computation time, yet its cost can appear several decisions later when another subtask has to wait for the same link. Conversely, a helper with the same processing speed as the requesting vehicle can shorten the schedule by taking work off a busy local queue. The preferred site depends on the remaining work and on reservations made by earlier subtasks.
+
+We seek a placement that minimizes the time required to complete the application, or the \emph{makespan}. A placement also determines how much energy the vehicles spend on computation and communication, and which subtasks return their results before a deadline. An application can finish earlier even if some of its subtasks finish later. We therefore track vehicle-side energy consumption, deadline misses and criticality-weighted tardiness. In the experiments we optimize makespan alone and examine how the other outcomes change as the policy adapts.
+
+Optimization and list-scheduling methods compute a placement from known costs~\cite{r9,r45}. Deep reinforcement learning (DRL) methods learn a placement policy through interaction~\cite{r8,r48}. When the structure of the application or the radio conditions change, the resources that limit performance may change as well. A policy trained for one workload may then require further training to perform well on another~\cite{r6}.
+
+Meta-reinforcement learning (meta-RL) addresses this problem by learning across workloads to prepare a policy for adaptation to a new one~\cite{r21,r25,r47,r55}. In MRLCO~\cite{r47}, a collection of application graphs defines one learning task. We follow this convention and call each collection a \emph{task set}. A policy learns from several training sets and then uses a limited number of updates to specialize to the graphs of a new set.
+
+Existing offloading methods differ in how they represent a task set and how they adapt to it. Some encode the subtasks in a fixed order, while others use a graph network to represent their dependencies. The graph tells the scheduler which subtasks must precede others. The time at which a processor or link becomes available, however, depends on the placements already made. A scheduler needs both kinds of information to decide whether an additional transfer will delay the application.
+
+A second issue arises when the target graphs are known before execution. Each plan generated during adaptation provides feedback for updating the policy, but it is also a feasible schedule that the vehicle could use. An update that improves the policy on average may still produce a worse plan for a particular graph. The offloading methods reviewed in Section~2 make little use of the best plan found for each graph during adaptation. In routing, test-time search methods have used such plans as targets for imitation~\cite{r13,r44}.
+
+In this paper, we develop MARGO, a meta-reinforcement learning framework for dependency-aware task offloading in VEC. MARGO learns an initial policy across task sets using first-order meta-learning and a critic-based proximal policy optimization (PPO) inner loop~\cite{r30,r40}. On a new task set, it adapts one policy across all graphs and retains the best plan found for each graph, which we call the \emph{incumbent}. The policy can thus learn from an improvement on one graph while preserving the schedules already found for the others.
+
+Keeping these plans raises a question for evaluation. Even a fixed policy can find a good schedule if it draws enough samples. To measure what the updates add, we give the initial policy the same number of schedule evaluations as the adapting policy and compare the best solutions each finds.
+
+The main contributions of this paper are as follows.
+\begin{itemize}
+\item We formulate three-site offloading with seven queues for computation and communication. The model accounts for interference on the V2I link and tracks the transfers and processing required by both remote sites.
+\item We develop CRANE, a critical-path rank-aware neighbourhood encoder trained jointly with the policy. An attention-based decoder combines the structural features of each subtask with the current availability of all seven resources.
+\item We introduce a critic-free adaptation rule that uses two plans for different purposes. The policy's current argmax plan supplies a stepwise reward baseline. The incumbent provides an imitation target that can persist across updates.
+\item We evaluate fresh policy samples separately from the best plans found under a fixed search budget. We also examine how graph size and helper availability affect scheduling, and report vehicle-side energy consumption and deadline outcomes when training minimizes makespan alone.
+\end{itemize}
+
+Section~2 reviews related work. Section~3 describes the system model, Section~4 presents MARGO and Sections~5 and 6 describe the experiments and their results.
+
+\section{Related Work}
+\subsection{Scheduling Dependent Tasks}
+List scheduling separates the order in which tasks are considered from the selection of a processor. Heterogeneous Earliest Finish Time (HEFT) uses an upward rank and searches for an available execution interval. Critical Path on a Processor (CPOP) assigns critical tasks to a common processor \cite{r45}. Predict Earliest Finish Time (PEFT) estimates downstream costs with an optimistic cost table \cite{r1}. In our setting the order is fixed and each decision appends a reservation. An insertion scheduler can exploit idle intervals that remain unavailable to our policy.
+
+Reinforcement learning has been applied to dependency-aware offloading \cite{r32} and graph scheduling in clusters and vehicular clouds \cite{r3,r26,r28}. Fan et al.~\cite{r9} consider vehicle-to-infrastructure (V2I) and vehicle-to-vehicle (V2V) links jointly. Deng et al.~\cite{r8} combine trajectory prediction with representations of application graphs. We hold relative positions fixed over an application to examine contention between its tasks under a given link rate.
+
+\subsection{Meta-Learning for Offloading}
+In gradient-based meta-learning, experience across tasks determines the starting parameters for subsequent adaptation \cite{r10,r30}. MRLCO represents an application as a sequence and adapts its offloading policy to new collections of graphs \cite{r47}. Its fine-tuning baseline starts from a single DRL policy pretrained jointly across workloads. Our PPO ablation starts from the same meta-trained policy as MARGO to isolate the choice of adaptation rule. SMRL-MTO models heterogeneous communication and processing resources and uses a bidirectional gated recurrent unit with attention \cite{r6}. GTrXL-PR couples a gated Transformer-XL model with first-order meta-learning \cite{r22}. Graph-based approaches such as GASTO \cite{r21} and FedMAGS \cite{r15} incorporate dependency information into adaptive offloading. FedMAGS also aggregates updates across clients.
+
+These approaches motivate a distinction between the information available before scheduling and the information revealed by a partial schedule. In MARGO, the graph encoder computes a representation once for a given parameter vector and graph. The decoder receives updated resource clocks after each placement. This separation lets the same graph representation support different queue trajectories.
+
+\subsection{Policy Adaptation and Search}
+Sequence models can use the reward of a greedily decoded sequence as a policy-gradient baseline \cite{r17,r37}. Self-imitation instead uses successful past decisions as training examples \cite{r31}. Efficient Active Search retains a solution during test-time optimization \cite{r13}, and Meta-SAGE studies adaptation across problem sizes \cite{r44}. We combine a reference regenerated at each update with an incumbent retained across updates. Since a common policy serves many graphs, the reference for a graph can change even when its incumbent remains unchanged.
+
+\section{System Model and Problem Formulation}
+\subsection{Application and Resources}
+We consider one application at a time. Figure~\ref{fig:dag} illustrates the placement alternatives for a fork followed by a join.
+We represent each application by a directed acyclic graph (DAG) $G=(V,E)$ with $n=|V|$ subtasks. Node $i$ has input and output sizes $D_i^{\rm in},D_i^{\rm out}>0$ and predecessor/successor sets $P(i),S(i)$. An edge imposes a precedence constraint on its child's computation. The requesting vehicle holds the inputs, and every result ultimately returns to it. We do not model separate transfers of each predecessor's result between remote sites.
+
+The assignment $a_i\in\{0,1,2\}$ selects the requesting vehicle, a mobile edge computing (MEC) server or a helper vehicle, respectively. The latter two have separate upload, compute and download stages. We assume that the helper remains in range. Stages on different queues can overlap, including uploads and downloads on the same link.
+\begin{figure}[htb]\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[font=\small,>=Latex,
+ task/.style={draw=accent,fill=accent!8,rounded corners=3pt,minimum width=9mm,minimum height=7mm},
+ stage/.style={draw=ink!65,fill=ink!4,rounded corners=2pt,minimum width=15mm,minimum height=7mm},
+ box/.style={draw=accent,fill=accent!8,rounded corners=3pt,minimum height=10mm,align=center}]
+\node[task] (a) at (0,1.3) {1}; \node[task] (b) at (1.3,1.85) {2};
+\node[task] (c) at (1.3,.75) {3}; \node[task] (d) at (2.6,1.3) {4};
+\draw[->] (a)--(b); \draw[->] (a)--(c); \draw[->] (b)--(d); \draw[->] (c)--(d);
+\node at (1.3,0) {Application DAG};
+\node[box] (p) at (4.55,1.3) {Placement\\policy}; \draw[->,thick] (d)--(p);
+\node[stage] (local) at (9.85,2.4) {Local CPU};
+\node[stage] (up) at (7.15,1.3) {V2I up}; \node[stage] (m) at (9.85,1.3) {MEC CPU};
+\node[stage] (dn) at (12.55,1.3) {V2I down};
+\node[stage] (hu) at (7.15,.2) {V2V up}; \node[stage] (h) at (9.85,.2) {Helper CPU};
+\node[stage] (hd) at (12.55,.2) {V2V down};
+\draw[->] (p.east) -- ++(.35,0) |- (local.west); \draw[->] (p)--(up); \draw[->] (p.east) -- ++(.35,0) |- (hu.west);
+\draw[->] (up)--(m); \draw[->] (m)--(dn); \draw[->] (hu)--(h); \draw[->] (h)--(hd);
+\node at (9.85,-.55) {Seven resource clocks};
+\end{tikzpicture}}
+\caption{Illustrative application placement. The local route uses one queue and each remote route uses three separately tracked queues. Tasks 2 and 3 can run in parallel once task 1 finishes.}
+\label{fig:dag}\end{figure}
+
+\subsection{Communication and Computation}
+The requesting vehicle processes $f_V=2^{20}$ bytes per second. The MEC server has rate $f_M=5f_V$, and the helper has rate $f_H=f_V$ unless specified otherwise. For both links we use bandwidth $B=10$~MHz, path gain $h=L^{-\alpha}$ with $L=100$~m and $\alpha=4$, and noise power $\omega=10^{-10}$~W. The V2I and V2V transmit powers are $p_I=0.4$~W and $p_S=0.1$~W. We draw $N\sim\mathrm{Poisson}(3)$ interferers once per graph. The sidelink is orthogonal to the infrastructure link. The signal ratios and bit rates are
+\begin{equation}
+\Gamma_I=\frac{p_Ih}{\omega+Np_Ih},\quad
+\Gamma_S=\frac{p_Sh}{\omega},\quad
+R_j=B\log_2(1+\Gamma_j),\quad j\in\{I,S\}.
+\end{equation}
+A single interferer reduces the V2I rate from 53.58 to 9.82~Mbit/s. The V2V rate remains 34.59~Mbit/s. To reproduce the benchmark, we use the original conversion $r_j=2^{20}R_j/(8\cdot10^6)$ bytes/s, which yields a rate 4.86\% above $R_j/8$. The two directions of each link operate at the same rate.
+
+We denote local execution by $V$, server execution by $M$ and helper execution by $H$. Superscripts $u,d$ denote uploads and downloads on the MEC route, and $hu,hd$ denote the corresponding helper transfers. The service times are
+\begin{equation}
+\begin{aligned}
+\tau_i^V&=D_i^{\rm in}/f_V,&
+\tau_i^u&=D_i^{\rm in}/r_I,&
+\tau_i^M&=D_i^{\rm in}/f_M,&
+\tau_i^d&=D_i^{\rm out}/r_I,\\
+\tau_i^{hu}&=D_i^{\rm in}/r_S,&
+\tau_i^H&=D_i^{\rm in}/f_H,&
+\tau_i^{hd}&=D_i^{\rm out}/r_S.
+\end{aligned}
+\end{equation}
+
+\subsection{Task Order and Queue Dynamics}
+We visit tasks in a fixed order $\sigma$ of decreasing upward rank. For a successor set $S(i)$, the rank is defined recursively by
+\begin{equation}
+\label{eq:rank}\bar w_i=\min(\tau_i^V,\tau_i^u+\tau_i^M+\tau_i^d),\qquad
+\mathrm{rank}_i=\bar w_i+\max_{s\in S(i)}\mathrm{rank}_s .
+\end{equation}
+Empty maxima are zero. Positive weights guarantee a topological ordering. The simulator appends each reservation in placement order rather than filling earlier unused intervals. At the default CPU speed, a helper takes longer than an idle local processor once transfers are included. We therefore omit the helper from the ordering rule.
+
+Each queue has a clock $\Phi_q$ initialized to zero. A reservation sets this clock to the finish time of its stage. Let $F_i^T$ be when node $i$'s result returns to the vehicle, and $A_i=\max_{j\in P(i)}F_j^T$. Local execution and the helper chain are
+\begin{align}
+F_i^V &= \max(\Phi_V,A_i)+\tau_i^V,\\
+F_i^{hu} &= \max(\Phi_{hu},A_i)+\tau_i^{hu},\\
+F_i^H &= \max(\Phi_H,F_i^{hu})+\tau_i^H,\\
+F_i^{hd} &= \max(\Phi_{hd},F_i^H)+\tau_i^{hd}.
+\end{align}
+The MEC server can reuse a parent result while a copy travels back to the vehicle. Let $\widehat F_j=F_j^u$ for a parent at MEC and $\widehat F_j=F_j^T$ otherwise. Set $\widehat A_i=\max_{j\in P(i)}\widehat F_j$. Then
+\begin{align}
+F_i^u &= \max(\Phi_u,\widehat A_i)+\tau_i^u,\\
+F_i^M &= \max\left(\Phi_M,F_i^u,\max_{j\in P(i):a_j=1}F_j^M\right)+\tau_i^M,\\
+F_i^d &= \max(\Phi_d,F_i^M)+\tau_i^d.
+\end{align}
+
+For a local, MEC or helper placement, respectively, the result becomes available at $F_i^T=F_i^V$, $F_i^d$ or $F_i^{hd}$. We advance only the clocks used by that placement. A child on the MEC server can upload its own input while its parent executes there. Its computation must still wait for the parent. A child assigned to the helper must wait for all parent results to return before uploading.
+
+\subsection{Objective and Reward}
+For graph $G$, interference count $N$ and assignment $a$, we minimize the makespan $T(G,a;N)=\max_i F_i^T$. For a target collection $\mathcal D$ of graph and interference pairs, our sampled-policy metric is
+\begin{equation}
+J_{\mathcal D}(\phi)=\frac{1}{|\mathcal D|}
+\sum_{(G,N)\in\mathcal D}\E_{a\sim\pi_\phi(\cdot\mid G,N)}[T(G,a;N)].
+\label{eq:metric}
+\end{equation}
+For an incumbent we replace the expectation by the makespan of the retained assignment. The latter can only decrease or stay constant during search. The policy mean can move in either direction.
+
+Let $T_t$ be the makespan of the first $t$ placements, with $T_0=0$. Let $D_{\min}$ and $D_{\max}$ be the extreme sizes among graph inputs and edge labels. With $t_{\min}=D_{\min}/f_M$ and $t_{\max}=\max(D_{\max}/r_I,D_{\max}/f_V)$, we use
+\begin{equation}
+r_t=-\frac{T_t-T_{t-1}-t_{\min}}{t_{\max}-t_{\min}},
+\qquad \sum_{t=1}^n r_t=-\frac{T_n-nt_{\min}}{t_{\max}-t_{\min}}.
+\end{equation}
+The sum telescopes. For a fixed graph and interference draw, maximizing this undiscounted return minimizes makespan. Across graphs, the denominator changes the relative weight of each second saved. Discounting further changes the training objective. We therefore report Eq.~\eqref{eq:metric} in seconds and treat energy and deadlines as secondary outcomes.
+
+\section{MARGO}
+A meta-task consists of a set of application graphs generated under a common workload configuration. Each graph defines an episode of $n$ placements. The scheduler first learns parameters across sets and then adapts a copy of these parameters to the target set (Fig.~\ref{fig:loop}).
+\begin{figure}[htb]\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[font=\small,>=Latex,
+box/.style={draw=accent,fill=accent!7,rounded corners=4pt,align=center,minimum width=32mm,minimum height=12mm},
+flow/.style={->,thick,draw=accent}]
+\node[box] (train) {19 training sets\\critic-based inner loop};
+\node[box,right=8mm of train] (theta) {Meta-initialization\\$\theta$};
+\node[box,right=8mm of theta] (sample) {Target set\\sample + argmax};
+\node[box,below=8mm of sample] (inc) {Incumbent per DAG\\strict improvement};
+\node[box,left=8mm of inc] (loss) {Policy update\\reference + imitation};
+\node[box,left=8mm of loss] (out) {Readout\\fresh plans};
+\draw[flow] (train)--(theta); \draw[flow] (theta)--(sample); \draw[flow] (sample)--(inc);
+\draw[flow] (inc)--(loss); \draw[flow] (loss)--(out);
+\draw[flow,dashed] (loss.north) -- ++(0,4mm) -| (sample.south west);
+\end{tikzpicture}}
+\caption{Training and adaptation. The dashed path updates the target policy while the initialization stays fixed. Readout plans never enter the buffer.}
+\label{fig:loop}\end{figure}
+
+\subsection{Graph Representation}
+The node vector $x_i$ contains 48 entries. These comprise a node identifier, seven service times, six predecessor and six successor identifiers padded with $-1$, twenty adjacency entries and eight deadline features. We scale service times by $\tau_G^{\max}=\max_{i,q}\tau_i^q$. The dense adjacency vector retains only the first twenty entries on larger graphs. Message passing and schedule simulation use the full graph.
+
+Our critical-path rank-aware neighbourhood encoder (CRANE) augments $x_i$ with four structural features. Write $\bar\tau_i$ for the minimum service time over the three routes with empty queues. Define the upward rank $u_i$ as in Eq.~\eqref{eq:rank} with $\bar\tau_i$ in place of $\bar w_i$. Define the downward rank $d_i^{\rm path}=\max_{p\in P(i)}(d_p^{\rm path}+\bar\tau_p)$. With $\Lambda=\max_i u_i$ and $v_i$ the longest distance in edges from a source, the features are
+\begin{equation}
+c_i=\left(\frac{u_i}{\tau_G^{\max}},\frac{d_i^{\rm path}}{\tau_G^{\max}},
+\frac{v_i}{n-1},\frac{\max(0,\Lambda-u_i-d_i^{\rm path})}{\Lambda}\right).
+\end{equation}
+The last entry vanishes on a longest queue-free path. For example, in Fig.~\ref{fig:dag}, if task 2 takes longer than task 3, task 3 has positive slack. A queue at its assigned processor may consume that slack and make task 3 the last predecessor to finish.
+
+Following graph-to-sequence learning \cite{r54} and neighbourhood aggregation \cite{r12}, we project $[x_i\Vert c_i]$ to $h_i^{(0)}\in\mathbb R^{128}$. Two successive layers aggregate successor features,
+\begin{equation}
+\overrightarrow h_i^{(\ell)}=\mathrm{ReLU}\left(
+\left[W_s^{(\ell)}\overrightarrow h_i^{(\ell-1)}\;\Vert\;
+W_n^{(\ell)}\operatorname{mean}_{j\in S(i)}\overrightarrow h_j^{(\ell-1)}\right]+b^{(\ell)}\right).
+\end{equation}
+Both directions start from $h_i^{(0)}$. Each channel has width 128. The neighbour component is zero for an empty neighbourhood. The backward stack replaces $S(i)$ with $P(i)$ and uses separate weights. We concatenate features across depths, as in jumping knowledge networks \cite{r53}, and project them to node memory,
+\begin{equation}
+m_i=\tanh\left(W_m[h_i^{(0)}\Vert\overrightarrow h_i^{(1)}\Vert\overleftarrow h_i^{(1)}
+\Vert\overrightarrow h_i^{(2)}\Vert\overleftarrow h_i^{(2)}]+b_m\right)\in\mathbb R^{128}.
+\end{equation}
+The graph summary $g\in\mathbb R^{384}$ combines mean, elementwise maximum and attention pooling, where $\alpha_i=\operatorname{softmax}_i(w_\alpha^\top m_i+b_\alpha)$:
+\begin{equation}
+g=\left[\frac1n\sum_i m_i\;\Vert\;\max_i m_i\;\Vert\;\sum_i\alpha_i m_i\right].
+\end{equation}
+Separate tanh projections produce initial hidden and cell states for both decoder layers. No additional recurrent encoder reads the graph.
+
+\subsection{Queue-Aware Decoder}
+The two-layer long short-term memory (LSTM) decoder of width 128 attends to node memory with Luong attention \cite{r27}. At step $t$ it receives the embedding of the previous action and eight timing inputs
+\begin{equation}
+u_t=(\Phi_V,\Phi_u,\Phi_M,\Phi_d,\Phi_{hu},\Phi_H,\Phi_{hd},A_{\sigma_t})/\tau_G^{\max}.
+\end{equation}
+At step $t$ the decoder selects the site of node $\sigma_t$. We use $a_t$ in the policy equations for the action at that step and $s_t$ for the state induced by the graph and preceding actions. We recompute the clocks by simulation without differentiating through the simulator. A linear layer maps the attention output to three logits. A softmax defines $\pi(a_t\mid s_t)$. We either sample from this distribution or select the most probable site at every step. We call the latter sequence the \emph{argmax plan}. The greedy heuristic instead chooses the site with the earliest predicted finish. A value head maps logits to values per site, computing their policy-weighted average. Only the training loss uses this value in our main configuration.
+
+
+\subsection{Meta-Training Across Workloads}
+We learn the initialization $\theta$ on 19 task sets with Reptile-style outer updates \cite{r30} and a critic-based proximal policy optimization (PPO) inner objective \cite{r40}. At each iteration we draw $M$ distinct workload sets and assign one to each of $M$ inner optimization slots. Each slot samples $S$ complete plans per graph to form batch $\mathcal B$, stores the old policy, and computes generalized advantage estimates (GAE) \cite{r39} with the value head. The clipped policy loss is
+\begin{equation}
+L_{\rm clip}=-\frac1{n|\mathcal B|}\sum_{a,t}\min\big(\xi_t A_t,
+\operatorname{clip}(\xi_t,1-\epsilon,1+\epsilon)A_t\big),\quad
+\xi_t=\frac{\pi_\phi(a_t\mid s_t)}{\pi_{\phi_{\rm old}}(a_t\mid s_t)} .
+\end{equation}
+Here $\xi_t$ compares the current and sampling policies for a fixed action and state. The meta-training loss adds a clipped value-regression term with discounted return $R_t$ and clipped value $\widetilde V_\phi$:
+\begin{equation}
+L_{\rm MT}=L_{\rm clip}+\frac{c_v}{2n|\mathcal B|}\sum_{a,t}
+\max\big((V_\phi(s_t)-R_t)^2,(\widetilde V_\phi(s_t)-R_t)^2\big).
+\end{equation}
+Let $\phi_m$ be the parameters of slot $m$ after $U$ inner Adam steps with learning rate $\eta_{\rm in}$. Starting from $\theta^{(0)}=\theta$, outer Adam takes one step per slot using
+\begin{equation}g_m=(\theta^{(m-1)}-\phi_m)/(\eta_{\rm in}UM).\end{equation}
+The first iteration starts from independent slot initializations. Thereafter the slots share $\theta^{(M)}$ at the start of each iteration and keep their own Adam moments. We reuse a full batch within each slot. This differs from the distinct minibatches and stochastic gradient descent in the original Reptile analysis.
+
+
+\subsection{Adaptation on the Target Graphs}
+Adaptation starts from $\theta$ with a fresh optimizer and an empty incumbent buffer. One parameter vector is shared across target set $\mathcal D^*$. At each update the current policy generates $S$ sampled plans and an argmax plan $\bar a$ per DAG. Let $\bar r_j$ be the reward at step $j$ of this argmax plan. We hold its discounted return fixed during the update, with $b_t=\sum_{j=t}^n\gamma^{j-t}\bar r_j$, $b_{n+1}=0$. The sample and reference visit the same task at step $t$ but may have different queue states. The reference is indexed by step. Substituting $b_t=\bar r_t+\gamma b_{t+1}$ gives
+\begin{equation}
+\delta_t=r_t+\gamma b_{t+1}-b_t=r_t-\bar r_t,\qquad
+A_t=\sum_{\ell=0}^{n-t}(\gamma\lambda)^\ell\delta_{t+\ell}.
+\end{equation}
+For fixed parameters, graph and step, the reference is independent of the sampled action. Its direct contribution to the expected on-policy score gradient is therefore zero before batch standardization. We standardize the advantages across the batch. With $\lambda<1$, differences late in the schedule receive less weight than under ordinary discounting.
+
+For each graph we compare the previous incumbent with all $S+1$ new candidates and update the buffer according to
+\begin{equation}
+a^{\rm inc}(G)\leftarrow\operatorname*{arg\,min}_{a\in\{a^{\rm inc}(G),\bar a,a^{(1)},\ldots,a^{(S)}\}}T(G,a;N).
+\end{equation}
+At the first update the buffer is empty, so the argmax plan becomes the first incumbent. At every update we check the argmax plan before the samples and keep the earlier plan on ties. For imitation, we replay each incumbent to reconstruct its queue states and minimize the negative log-likelihood of its actions. The combined loss is
+\begin{equation}
+L_{\rm IL}=-\frac1{n|\mathcal D^*|}\sum_{G,t}\log\pi_\phi(a_t^{\rm inc}(G)\mid s_t^{\rm inc}(G)),
+\qquad L_{\rm adapt}=L_{\rm clip}+\beta L_{\rm IL}.
+\end{equation}
+We take one full-batch gradient step per sampling batch. At that step the sampling and current policies coincide, so $\xi_t=1$ and the PPO ratio clip is inactive. We still clip the gradient norm. This update uses no critic. It rewards imitation of the fastest plan, so a change in the planning objective would also require a change in the criterion for retaining plans.
+
+\section{Experimental Design}
+\subsection{Workloads and Checkpoint Selection}
+The DAG benchmark follows the generator used in MRLCO \cite{r47}. It contains 25 task sets of 100 twenty-node DAGs (width and edge-density parameters independently 0.4--0.8 in increments of 0.1). Regularity is 0.5. The result/input ratio is chosen per DAG from 0.3, 0.4 and 0.5. Edge labels contain predecessor result sizes. They contribute to normalization but not to a separate transfer model.
+
+We use 19 sets for meta-training and set 4 for development. Each set contains 100 graphs and contributes equally to the reported mean when included in a comparison. Sets 8, 12, 16, 20 and 24 are excluded from meta-training. The controlled comparisons use one interference realization per graph. We trained for 2,000 iterations with seed 1 and continued for 901 iterations with seed 2 and a fresh Adam state. We evaluated checkpoints 2900 and 3000 on the five evaluation sets before selecting checkpoint 2900. Consequently, these sets provide exploratory estimates of performance.
+
+Each inner batch contains ten schedules per graph. We use ten sets per meta-iteration, three inner Adam steps per batch and learning rates of $5\times10^{-4}$ for both optimizers. The PPO clip range is 0.2 and $c_v=0.5$. During adaptation we take one Adam step per batch at the same learning rate with $c_v=0$ and $\beta=1$. Both stages use $\gamma=0.99$, $\lambda=0.95$ and a gradient norm limit of 0.5.
+
+\subsection{Evaluation Criteria and Baselines}
+We adapt a single policy to all 100 graphs of a target set. We evaluate the policy after 0, 1, 10, 20, 50, 100 and 200 updates. At each evaluation we draw ten fresh schedules per graph and estimate Eq.~\eqref{eq:metric}. The readout samples never enter the incumbent buffer. Because adaptation and evaluation use the same graphs, the experiment measures transductive planning. We repeat adaptation six times on the development set and three times on each evaluation set. Standard deviations describe variability across these repeats conditional on the trained checkpoint.
+
+We compare the sampled policy with greedy earliest finish, HEFT, CPOP, PEFT and critic-based PPO adaptation from the same initialization. For the incumbent comparison, each update evaluates ten sampled schedules and one argmax schedule per graph. After 100 updates this gives 1,100 evaluations. We allocate the same number to each of two alternative searches. The first draws 1,100 schedules from the frozen policy and retains the best in a single run. The second starts from greedy and applies local search with random perturbations at local minima.
+
+As a further reference, we run CP-SAT \cite{r33} with one worker and a 15~s limit on each of the first 20 graphs per set using a rounded timing model. Matching candidate counts for the search methods does not equalize wall-clock time. One 200-update run over 100 graphs took approximately 17 minutes on a shared GPU.
+
+\section{Results}
+\subsection{Policy Quality and Search Outcomes}
+Table~\ref{tab:main} compares schedules on the same applications. The last two columns compare fresh samples with the best schedules already available. The final row excludes development set 4. Across the same five sets, PEFT averaged 679.85~s.
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{3pt}
+\caption{Mean simulated makespan (s), selected checkpoint. Lower is better.}\label{tab:main}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{rrrrrrr}\toprule
+Set & Greedy & HEFT & CPOP & Local search & Fresh ($K{=}100$) & Incumbent\\\midrule
+4 (dev)&683.25&676.43&679.23&673.54&\sd{670.79}{0.69}&\sd{669.02}{0.63}\\
+8&629.22&624.52&631.53&613.80&\sd{608.81}{1.61}&\sd{607.13}{1.66}\\
+12&606.76&604.31&630.08&595.19&\sd{591.12}{0.94}&\sd{587.73}{0.34}\\
+16&650.01&631.20&667.25&636.04&\sd{629.22}{2.64}&\sd{627.53}{1.31}\\
+20&780.42&765.22&761.57&770.50&\sd{769.65}{1.61}&\sd{767.83}{1.50}\\
+24&610.68&606.60&648.88&600.43&\sd{593.65}{0.29}&\sd{591.37}{0.39}\\\midrule
+Mean&655.42&646.37&667.86&643.19&638.49&636.32\\\bottomrule
+\end{tabular}
+\tabnote{Fresh samples and incumbents are reported at $K=100$ as mean $\pm$ SD over six adaptation runs on set 4 and three elsewhere. HEFT and CPOP use insertion.}
+\end{table}
+
+Across the five evaluation sets, mean makespan fell from 655.42~s for greedy to 638.49~s for fresh MARGO samples. The reduction ranged from 1.38\% to 3.24\% by set. Set 20 illustrates the importance of the choice of baseline. On this set the policy improved by 92.49~s over its initial mean, yet finished only 10.77~s ahead of greedy. Both HEFT and CPOP produced shorter schedules. The margin over local search was 0.85~s, less than the 1.61~s standard deviation across adaptation runs.
+
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{3pt}
+\caption{Adaptation trajectories, same checkpoint and target graphs (s).}\label{tab:adapt}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{rrrrrr}\toprule
+Set&$K=0$&$K=20$&$K=100$&PPO $K=100$&Frozen best\\\midrule
+4&\sd{750.32}{1.46}&\sd{687.77}{1.32}&\sd{670.79}{0.69}&\sd{682.75}{2.68}&691.58\\
+8&\sd{669.27}{0.20}&\sd{630.09}{2.38}&\sd{608.81}{1.61}&\sd{623.01}{1.45}&622.74\\
+12&\sd{637.64}{0.78}&\sd{609.10}{1.23}&\sd{591.12}{0.94}&\sd{603.86}{2.20}&599.82\\
+16&\sd{680.84}{1.08}&\sd{643.91}{1.51}&\sd{629.22}{2.64}&\sd{641.30}{1.15}&640.75\\
+20&\sd{862.14}{0.63}&\sd{785.71}{1.87}&\sd{769.65}{1.61}&\sd{780.68}{0.66}&799.77\\
+24&\sd{637.80}{0.54}&\sd{612.71}{1.44}&\sd{593.65}{0.29}&\sd{608.05}{2.53}&603.23\\\bottomrule
+\end{tabular}
+\tabnote{Each $K$ column gives the mean and SD for fresh MARGO samples. PPO starts from the same checkpoint. Frozen best is the mean of per-graph minima over 1,100 draws per graph in one run.}
+\end{table}
+
+Table~\ref{tab:adapt} shows that the initial policy was slower than greedy on every set. After 20 updates it was faster only on set 16. By update 50 it was faster on all six sets. The five evaluation sets averaged 697.54~s before adaptation and 638.49~s after 100 updates, a reduction of 8.47\%. Adapting the same initialization with critic-based PPO produced mean makespans 11.03--14.40~s higher than MARGO at that point.
+
+For an application whose schedule can be stored, the relevant comparison is between retained solutions. The incumbent averaged 636.32~s, compared with 653.26~s for frozen sampling and 643.19~s for local search. The difference from local search was 6.87~s (1.07\%). On set 20 the incumbent improved on frozen sampling by 31.94~s but on local search by only 2.67~s. Thus much of the advantage over an unchanged policy can also be obtained by searching from a heuristic schedule.
+
+On the solver subsets, the sampled policy exceeded the makespan of the returned solutions by 3.64--8.69\% across the five evaluation sets. CP-SAT certified optimality on 61 of the 100 evaluation graphs under the rounded model. The remaining comparisons measure gaps to feasible solutions.
+
+\subsection{Fine-Tuning DRL}
+Table~\ref{tab:ft} presents a separate, descriptive comparison. We have point estimates for Fine-tuning DRL at two update counts. The original training configuration, sampling protocol, number of repeats and dispersion are unavailable for this baseline. The repeat counts for MARGO do not extend to Fine-tuning DRL.
+
+\begin{table}[htbp]\centering\small
+\caption{Makespan (s) for Fine-tuning DRL and fresh MARGO plans. The Fine-tuning DRL entries are provisional values supplied by the authors.}\label{tab:ft}
+\setlength{\tabcolsep}{6pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{$K=20$}&\multicolumn{2}{c}{$K=100$}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Set&Fine-tuning DRL&MARGO&Fine-tuning DRL&MARGO\\\midrule
+8&665.52&630.09&665.50&608.81\\
+12&649.91&609.10&645.16&591.12\\
+16&688.06&643.91&667.35&629.22\\
+20&806.86&785.71&851.62&769.65\\
+24&643.16&612.71&629.73&593.65\\
+\midrule Mean&690.70&656.30&691.87&638.49\\\bottomrule
+\end{tabular*}
+\end{table}
+
+MARGO's five-set mean was 4.98\% lower at 20 updates and 7.72\% lower at 100 updates. Fine-tuning DRL improved on four sets. On set 20 the increase from 806.86 to 851.62~s outweighed those decreases. Without a matched training and readout protocol these differences cannot be attributed to initialization alone.
+
+\subsection{Effect of Incumbent Imitation}
+Figure~\ref{fig:updates} shows how quickly the policy closed the gap to greedy on each workload and how the update rule affected progress on set~4.
+\begin{figure}[htbp]
+\centering\includegraphics[width=\linewidth]{\plotfile{adapt}}
+\caption{Mean makespan of fresh samples relative to greedy on all six sets (a) and in seconds for the five update rules on set~4 (b). Horizontal dashed lines mark greedy. The logarithmic axis excludes $K=0$.}\label{fig:updates}
+\end{figure}
+
+
+We varied the advantage reference, value regression and imitation term on the development set (Table~\ref{tab:abl}). Holding the critic and value weight fixed, adding imitation reduced mean makespan by 10.80~s at update 100. With the argmax reference and no value loss, the corresponding reduction was 7.79~s.
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{3pt}
+\caption{Adaptation-rule ablation on development set 4 (s).}\label{tab:abl}
+\begin{tabular}{llccrr}\toprule
+Rule&Reference&Imitation&$c_v$&$K=100$&$K=200$\\\midrule
+R1&Critic&No&0.5&\sd{682.75}{2.68}&\sd{677.64}{1.14}\\
+R2&Argmax plan&No&0&\sd{678.58}{2.78}&\sd{675.26}{1.10}\\
+R3&Critic&Yes&0.5&\sd{671.95}{0.85}&\sd{669.73}{0.51}\\
+R4&Argmax plan&Yes&0.5&\sd{671.57}{1.45}&\sd{669.75}{2.13}\\
+MARGO&Argmax plan&Yes&0&\sd{670.79}{0.69}&\sd{668.64}{1.10}\\\bottomrule
+\end{tabular}
+\tabnote{Six adaptation repeats per row, from checkpoint 2900. Weights $\beta=0.5,1,2$ yield $K=100$ means of 670.91, 670.79 and 672.69 s (three repeats for alternative weights).}
+\end{table}
+
+With imitation enabled, the three means were within 1.16~s of each other. In particular, substituting the argmax reference for the critic while retaining value regression changed the mean by only 0.38~s (R3 versus R4). The largest differences in this experiment coincide with the introduction of imitation. The experiment provides little evidence that removing the critic alone accounts for the improvement.
+
+\subsection{Resource Availability and Graph Size}
+At the default processor speeds the helper provides parallel capacity. When its rate doubled on set 4, greedy reached 532.08~s and the advantage of the adapted policy narrowed to 1.93~s, with a run-to-run standard deviation of 3.93~s. With the helper disabled, local search produced shorter schedules than fresh policy samples on all six sets. Retaining the incumbent reversed this comparison on sets 8, 12 and 24.
+
+We next applied the 20-node checkpoint to collections of larger graphs (Table~\ref{tab:size}). The policy improved on greedy through 40 nodes at update 100. At 50 nodes it was slower in all three repeats, although its incumbent was already 27.73~s ahead of greedy. A further 100 updates brought the sampled mean below greedy as well.
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{3pt}
+\caption{Transfer of the 20-node checkpoint to other graph-size sets (s).}\label{tab:size}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{rrrrrr}\toprule
+Nodes&Mean edges&Greedy&$K=100$&$K=200$&Incumbent\\\midrule
+20&34.9&663.48&\sd{644.16}{0.72}&\sd{642.62}{0.75}&\sd{641.93}{0.15}\\
+30&65.1&938.29&\sd{920.45}{1.68}&\sd{914.73}{1.27}&\sd{913.91}{1.68}\\
+40&103.3&1164.23&\sd{1156.14}{3.44}&\sd{1141.22}{1.93}&\sd{1139.00}{1.08}\\
+50&147.3&1511.36&\sd{1519.13}{7.16}&\sd{1491.88}{2.17}&\sd{1483.63}{1.79}\\\bottomrule
+\end{tabular}
+\tabnote{Three adaptation repeats per size, 100 graphs per set. Each size set mixes generator settings, so comparisons are not matched changes in node count alone.}
+\end{table}
+
+Larger graphs change both the generator settings and the amount of information omitted by the fixed-width adjacency vector. These experiments cannot separate those effects. Four runs, two at each of the two largest sizes, exhausted GPU memory at the first update and were repeated.
+
+\subsection{Energy and Deadlines}
+We estimate energy for the requesting vehicle, the helper and their radio links, excluding server processing and idle power. Following Wang et al.~\cite{r46}, processing $D$ input bytes on either vehicle costs $10^{-28}(8\cdot3055D)(10^9)^2$ joules. For each remote placement, we charge both transfer directions at the nominal power of the corresponding link. The reward depended only on makespan. Under this model, the five evaluation sets averaged 3,129.20~J per graph for fresh samples and 3,178.66~J for greedy. The 1.56\% saving reflects a reduction of 70.5~J in processing energy and a 20.9~J increase in radio energy per graph (Fig.~\ref{fig:energy}). The timing and energy models assume different CPU throughputs, so this comparison cannot predict battery life.
+
+We derive deadlines from queue-free earliest and latest finish times along dependency paths. The graph deadline is 1.25 times the largest earliest finish time. Each task receives half its nonnegative slack. Tardiness is the positive delay divided by the task deadline and weighted by criticality (2 for sinks and tasks at or above the 75th percentile of depth, 1 for the remaining tasks at or above the 25th percentile, and 0.5 otherwise). Mean weighted tardiness decreased on all six sets, but a smaller delay among late tasks need not imply fewer missed deadlines. On set 8, for instance, mean lateness among late tasks fell from 119.91 to 114.20~s while the share of tasks finishing late rose from 75.40\% to 75.69\%. No corresponding energy or deadline records are available for the incumbents or local search.
+
+\begin{figure}[htbp]
+\centering\includegraphics[width=\linewidth]{\plotfile{energy}}
+\caption{Change in mean energy per DAG at $K=100$ relative to greedy. The bars separate the two vehicle processors from the two radio links. Diamonds denote net energy changes calculated from independently rounded totals.}\label{fig:energy}
+\end{figure}
+
+\section{Discussion}
+\subsubsection{Dependence on the Initialization.}
+The comparison with critic-based PPO in Table~\ref{tab:adapt} holds the initialization fixed. Table~\ref{tab:ft} provides a complementary comparison with a different baseline. Isolating the contribution of meta-learning requires matching the architecture, training budget, target graphs and adaptation rule while varying the initialization. Repeating that comparison across independent training seeds would also distinguish training variability from the variation across adaptation runs reported here.
+
+\subsubsection{Sensitivity to Model Selection.}
+Checkpoint 3000 reversed the comparison with local search on set 20 and with HEFT on set 16. A separate 2,000-iteration CRANE run exceeded greedy on sets 4 and 20. Our encoder comparison also varied seeds and input features. These observations limit the conclusions we can draw from small differences between architectures. A fresh collection of graphs should be reserved before any further checkpoint selection.
+
+\subsubsection{Scope of the Workload.}
+Planning over a known collection is appropriate when the application graphs are available in advance. A vehicle facing an unexpected event must also account for the time spent adapting. The present experiments assume fixed link conditions within each graph and uninterrupted contact with a single helper.
+
+\section{Conclusion}
+MARGO adapts one offloading policy across a workload while preserving the best assignment found for each graph. At a fixed budget of 1,100 schedule evaluations, the retained assignments reduced mean makespan by 16.94~s relative to frozen sampling and by 6.87~s relative to local search. The distinction between policy quality and search quality was most apparent on the 50-node workload, where the incumbent improved on greedy before the sampled policy did. The development ablation points to incumbent imitation as a useful component of adaptation. The preliminary comparison with Fine-tuning DRL warrants replication with matched update rules and independent training seeds.
+
+\input{credits.tex}
+\input{references.bbl}
+\end{document}

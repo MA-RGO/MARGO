@@ -1,0 +1,103 @@
+metric,method,task_set,mean,sd
+makespan_s,All local,4,1432.01,
+makespan_s,All local,8,1418.59,
+makespan_s,All local,12,1478.06,
+makespan_s,All local,16,1409.53,
+makespan_s,All local,20,1450.18,
+makespan_s,All local,24,1496.21,
+makespan_s,All MEC,4,2815.99,
+makespan_s,All MEC,8,2775.29,
+makespan_s,All MEC,12,2928.14,
+makespan_s,All MEC,16,2691.70,
+makespan_s,All MEC,20,2830.88,
+makespan_s,All MEC,24,2948.75,
+makespan_s,All helper,4,1540.27,
+makespan_s,All helper,8,1494.75,
+makespan_s,All helper,12,1520.75,
+makespan_s,All helper,16,1500.13,
+makespan_s,All helper,20,1617.27,
+makespan_s,All helper,24,1543.69,
+makespan_s,Random (10 seeds),4,1353.94,153.78
+makespan_s,Random (10 seeds),8,1224.68,171.03
+makespan_s,Random (10 seeds),12,1148.71,192.09
+makespan_s,Random (10 seeds),16,1286.63,145.03
+makespan_s,Random (10 seeds),20,1546.02,127.27
+makespan_s,Random (10 seeds),24,1179.85,181.53
+makespan_s,Round-robin,4,1176.40,
+makespan_s,Round-robin,8,1065.64,
+makespan_s,Round-robin,12,1061.21,
+makespan_s,Round-robin,16,1143.43,
+makespan_s,Round-robin,20,1447.13,
+makespan_s,Round-robin,24,1105.08,
+makespan_s,Greedy,4,683.25,
+makespan_s,Greedy,8,629.22,
+makespan_s,Greedy,12,606.76,
+makespan_s,Greedy,16,650.01,
+makespan_s,Greedy,20,780.42,
+makespan_s,Greedy,24,610.68,
+makespan_s,HEFT,4,676.43,
+makespan_s,HEFT,8,624.52,
+makespan_s,HEFT,12,604.31,
+makespan_s,HEFT,16,631.20,
+makespan_s,HEFT,20,765.22,
+makespan_s,HEFT,24,606.60,
+makespan_s,CPOP,4,679.23,
+makespan_s,CPOP,8,631.53,
+makespan_s,CPOP,12,630.08,
+makespan_s,CPOP,16,667.25,
+makespan_s,CPOP,20,761.57,
+makespan_s,CPOP,24,648.88,
+makespan_s,PEFT,4,709.99,
+makespan_s,PEFT,8,656.33,
+makespan_s,PEFT,12,637.44,
+makespan_s,PEFT,16,657.32,
+makespan_s,PEFT,20,807.00,
+makespan_s,PEFT,24,641.17,
+makespan_s,Local search,4,673.54,
+makespan_s,Local search,8,613.80,
+makespan_s,Local search,12,595.19,
+makespan_s,Local search,16,636.04,
+makespan_s,Local search,20,770.50,
+makespan_s,Local search,24,600.43,
+makespan_s,Frozen best,4,691.58,
+makespan_s,Frozen best,8,622.74,
+makespan_s,Frozen best,12,599.82,
+makespan_s,Frozen best,16,640.75,
+makespan_s,Frozen best,20,799.77,
+makespan_s,Frozen best,24,603.23,
+makespan_s,Bi-LSTM with PPO,4,715.90,12.80
+makespan_s,Bi-LSTM with PPO,8,663.09,4.10
+makespan_s,Bi-LSTM with PPO,12,633.23,2.30
+makespan_s,Bi-LSTM with PPO,16,658.48,1.75
+makespan_s,Bi-LSTM with PPO,20,795.10,0.67
+makespan_s,Bi-LSTM with PPO,24,637.18,4.17
+makespan_s,PPO (R1),4,682.75,2.68
+makespan_s,PPO (R1),8,623.01,1.45
+makespan_s,PPO (R1),12,603.86,2.20
+makespan_s,PPO (R1),16,641.30,1.15
+makespan_s,PPO (R1),20,780.68,0.66
+makespan_s,PPO (R1),24,608.05,2.53
+makespan_s,"MARGO, K=0",4,750.32,1.46
+makespan_s,"MARGO, K=0",8,669.27,0.20
+makespan_s,"MARGO, K=0",12,637.64,0.78
+makespan_s,"MARGO, K=0",16,680.84,1.08
+makespan_s,"MARGO, K=0",20,862.14,0.63
+makespan_s,"MARGO, K=0",24,637.80,0.54
+makespan_s,"MARGO, K=20",4,687.77,1.32
+makespan_s,"MARGO, K=20",8,630.09,2.38
+makespan_s,"MARGO, K=20",12,609.10,1.23
+makespan_s,"MARGO, K=20",16,643.91,1.51
+makespan_s,"MARGO, K=20",20,785.71,1.87
+makespan_s,"MARGO, K=20",24,612.71,1.44
+makespan_s,"MARGO, K=100",4,670.79,0.69
+makespan_s,"MARGO, K=100",8,608.81,1.61
+makespan_s,"MARGO, K=100",12,591.12,0.94
+makespan_s,"MARGO, K=100",16,629.22,2.64
+makespan_s,"MARGO, K=100",20,769.65,1.61
+makespan_s,"MARGO, K=100",24,593.65,0.29
+makespan_s,"Incumbent, K=100",4,669.02,0.63
+makespan_s,"Incumbent, K=100",8,607.13,1.66
+makespan_s,"Incumbent, K=100",12,587.73,0.34
+makespan_s,"Incumbent, K=100",16,627.53,1.31
+makespan_s,"Incumbent, K=100",20,767.83,1.50
+makespan_s,"Incumbent, K=100",24,591.37,0.39

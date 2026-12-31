@@ -1,237 +1,116 @@
+"""IBM Graph2Seq encoder, wired to the untouched MRLCO decoder.
+
+The graph stack is `optimized_gcn_encode` from
+https://github.com/IBM/Graph2Seq (`main/model.py`): bidirectional
+MeanAggregator, 4 layers, 4 resampled neighbors, concat, then ReLU.
+
+That stack emits node vectors of width 4 * hidden and one max-pooled
+state whose cell and hidden are the same vector. The MRLCO decoder is a
+2-layer LSTM of width 128 with Luong attention, and it is not modified.
+The only adaptation is the tensor that crosses that boundary: node
+memory is projected to 128 and passed through tanh, and the pooled
+vector is projected to one 128-d state per decoder layer, still with
+c == h inside each layer, matching Graph2Seq's LSTMStateTuple.
 """
-This implementation is imported from IBM/Graph2Seq. Interfaces and tensor shapes are preserved to match the original Metarl-Offloading encoder.
-"""
+
 import tensorflow as tf
-import numpy as np
+from tensorflow.contrib.rnn import LSTMStateTuple
 
-# Import Graph2Seq modules from local copies
-from .graph2seq_modules.neigh_samplers import UniformNeighborSampler
-from .graph2seq_modules.aggregators import MeanAggregator, MaxPoolingAggregator, GatedMeanAggregator
-from .graph2seq_modules.inits import glorot, zeros
-from .graph2seq_modules.layers import Layer
+from policies.graph2seq_modules.aggregators import MeanAggregator
+from policies.graph2seq_modules.neigh_samplers import UniformNeighborSampler
+
+# Graph2Seq configure.py defaults, except hidden width.
+# Their hidden is 100 because their word embedding is 100. Here the
+# MRLCO embedding that already feeds the encoder is 128, and Graph2Seq
+# sets the embedding width equal to hidden_layer_dim.
+SAMPLE_LAYER_SIZE = 4
+SAMPLE_SIZE_PER_LAYER = 4
+CONCAT = True
+DIRECTION = "bi"
+ADJ_DIM = 20
 
 
-class Graph2SeqEncoderAdapter:
+def _resampled_neighbors(adj, sample):
+    """Neighbor ids padded by cycling real neighbors, as Graph2Seq assumes.
+
+    `adj` is [batch, nodes, nodes]. A 1 at [b, i, j] is an edge i -> j
+    in the same order as the observation rows. Isolated nodes use self.
     """
-    Adapter class that wraps Graph2Seq encoder to be compatible with metarl-offloading.
-    Converts sequence inputs to graph representation and maintains interface compatibility.
-    """
-    
-    def __init__(self, input_dim, hidden_dim, num_layers=2, bidirectional=False, mode='train'):
-        self.input_dim = input_dim
-        self.hidden_dim = hidden_dim
-        self.num_layers = num_layers
-        self.bidirectional = bidirectional
-        self.mode = mode
-        
-        # Graph2Seq parameters
-        self.sample_layer_size = 2  # Number of GCN layers
-        self.concat = True
-        self.dropout = 0.0 if mode != 'train' else 0.1
-        
-        # Initialize aggregators
-        self.fw_aggregators = []
-        self.bw_aggregators = []
-        
-    def sequence_to_graph(self, sequence_inputs):
-        """
-        Convert sequence inputs to graph representation.
-        Input: [batch_size, seq_len, feature_dim]
-        Output: graph adjacency and feature tensors
-        """
-        batch_size = tf.shape(sequence_inputs)[0]
-        seq_len = tf.shape(sequence_inputs)[1]
-        feature_dim = tf.shape(sequence_inputs)[2]
-        
-        # Total number of nodes across all batches
-        total_nodes = batch_size * seq_len
-        
-        # Create adjacency info for fully connected graph within each sequence
-        # Each node connects to all nodes in its sequence
-        
-        # Method: Create an adjacency matrix where each node points to all nodes in its sequence
-        # For node i in batch b, it connects to nodes [b*seq_len, (b+1)*seq_len)
-        
-        # Create base indices for one sequence
-        seq_indices = tf.range(seq_len)
-        
-        # Tile to create adjacency for all nodes
-        # Shape: [seq_len, seq_len] - each row is the adjacency list for that position
-        single_seq_adj = tf.tile(tf.expand_dims(seq_indices, 0), [seq_len, 1])
-        
-        # Create batch offsets
-        # Shape: [batch_size, 1, 1]
-        batch_offsets = tf.reshape(tf.range(batch_size) * seq_len, [batch_size, 1, 1])
-        
-        # Expand single sequence adjacency to all batches
-        # Shape: [batch_size, seq_len, seq_len]
-        batch_adj = tf.expand_dims(single_seq_adj, 0) + batch_offsets
-        
-        # Reshape to [total_nodes, seq_len]
-        fw_adj_info = tf.reshape(batch_adj, [total_nodes, seq_len])
-        bw_adj_info = fw_adj_info  # Same for backward
-        
-        # Flatten sequence features for graph processing
-        # Shape: [total_nodes, feature_dim]
-        feature_info = tf.reshape(sequence_inputs, [total_nodes, feature_dim])
-        
-        # Create batch nodes tensor - identifies which nodes belong to which batch
-        # Shape: [batch_size, seq_len]
-        batch_nodes = tf.reshape(tf.range(total_nodes), [batch_size, seq_len])
-        
-        return fw_adj_info, bw_adj_info, feature_info, batch_nodes
-        
-    def encode(self, encoder_inputs):
-        """
-        Main encoding function that maintains compatibility with metarl-offloading.
-        Input: encoder_inputs [batch_size, seq_len, input_dim]
-        Output: (encoder_outputs, encoder_state) matching original interface
-        """
-        # Convert sequence to graph representation
-        fw_adj_info, bw_adj_info, feature_info, batch_nodes = self.sequence_to_graph(encoder_inputs)
-        
-        batch_size = tf.shape(encoder_inputs)[0]
-        seq_len = tf.shape(encoder_inputs)[1]
-        single_graph_nodes_size = seq_len
-        sample_size_per_layer = seq_len  # Sample all nodes
-        
-        # Initialize node embeddings
-        embedded_node_rep = feature_info
-        
-        # Create samplers
-        fw_sampler = UniformNeighborSampler(fw_adj_info)
-        if self.bidirectional:
-            bw_sampler = UniformNeighborSampler(bw_adj_info)
-        
-        nodes = tf.reshape(batch_nodes, [-1])
-        
-        # Initial hidden states
-        fw_hidden = tf.nn.embedding_lookup(embedded_node_rep, nodes)
-        if self.bidirectional:
-            bw_hidden = tf.nn.embedding_lookup(embedded_node_rep, nodes)
-        
-        # Sample neighbors
-        fw_sampled_neighbors = fw_sampler((nodes, sample_size_per_layer))
-        if self.bidirectional:
-            bw_sampled_neighbors = bw_sampler((nodes, sample_size_per_layer))
-        
-        # Create neighbor length tensors - all nodes have access to full sequence
-        fw_sampled_neighbors_len = tf.fill([batch_size * seq_len], seq_len)
-        if self.bidirectional:
-            bw_sampled_neighbors_len = tf.fill([batch_size * seq_len], seq_len)
-        
-        # Graph convolution layers
-        for layer in range(self.sample_layer_size):
+    nodes = tf.shape(adj)[1]
+    batch = tf.shape(adj)[0]
+    values, order = tf.nn.top_k(adj, k=ADJ_DIM)
+    degree = tf.reduce_sum(tf.cast(values > 0.5, tf.int32), axis=-1)
+    deg_safe = tf.maximum(degree, 1)
+    slots = tf.range(sample)
+    which = tf.mod(slots[None, None, :], deg_safe[:, :, None])
+    one = tf.constant(1, dtype=tf.int32)
+    sample_t = tf.constant(sample, dtype=tf.int32)
+    batch_idx = tf.tile(tf.range(batch)[:, None, None], tf.stack([one, nodes, sample_t]))
+    node_idx = tf.tile(tf.range(nodes)[None, :, None], tf.stack([batch, one, sample_t]))
+    gathered = tf.gather_nd(order, tf.stack([batch_idx, node_idx, which], axis=-1))
+    self_idx = tf.tile(tf.range(nodes)[None, :, None], tf.stack([batch, one, sample_t]))
+    use_self = tf.tile(tf.equal(degree, 0)[:, :, None], [1, 1, sample])
+    local = tf.where(use_self, self_idx, gathered)
+    offset = tf.range(batch)[:, None, None] * nodes
+    return tf.reshape(local + offset, [-1, sample])
+
+
+def create_graph2seq_encoder(encoder_inputs, raw_inputs, hidden_dim, num_decoder_layers):
+    """Return decoder memory [batch, nodes, hidden] and a 2-layer LSTM state."""
+    nodes = ADJ_DIM
+    adj = raw_inputs[:, :, -nodes:]
+    adj = adj * (1.0 - tf.eye(nodes))
+    fw_adj = _resampled_neighbors(adj, SAMPLE_SIZE_PER_LAYER)
+    bw_adj = _resampled_neighbors(tf.transpose(adj, [0, 2, 1]), SAMPLE_SIZE_PER_LAYER)
+
+    batch = tf.shape(encoder_inputs)[0]
+    flat_nodes = batch * nodes
+    embedded = tf.reshape(encoder_inputs, [flat_nodes, hidden_dim])
+    node_ids = tf.range(flat_nodes)
+
+    fw_hidden = embedded
+    bw_hidden = embedded
+    fw_neighbors = UniformNeighborSampler(fw_adj)((node_ids, SAMPLE_SIZE_PER_LAYER))
+    bw_neighbors = UniformNeighborSampler(bw_adj)((node_ids, SAMPLE_SIZE_PER_LAYER))
+    neighbor_len = tf.ones([flat_nodes], dtype=tf.float32) * float(SAMPLE_SIZE_PER_LAYER)
+
+    for layer in range(SAMPLE_LAYER_SIZE):
+        dim_mul = 1 if layer == 0 else 2
+        fw_aggregator = MeanAggregator(
+            dim_mul * hidden_dim, hidden_dim, concat=CONCAT, mode="train")
+        if layer == 0:
+            fw_neigh_h = tf.nn.embedding_lookup(embedded, fw_neighbors)
+        else:
+            padded = tf.concat([fw_hidden, tf.zeros([1, dim_mul * hidden_dim])], 0)
+            fw_neigh_h = tf.nn.embedding_lookup(padded, fw_neighbors)
+        fw_hidden = fw_aggregator((fw_hidden, fw_neigh_h, neighbor_len))
+
+        if DIRECTION == "bi":
+            bw_aggregator = MeanAggregator(
+                dim_mul * hidden_dim, hidden_dim, concat=CONCAT, mode="train")
             if layer == 0:
-                dim_mul = 1
+                bw_neigh_h = tf.nn.embedding_lookup(embedded, bw_neighbors)
             else:
-                dim_mul = 2
-                
-            # Create aggregator
-            fw_aggregator = MeanAggregator(
-                dim_mul * self.hidden_dim, 
-                self.hidden_dim, 
-                concat=self.concat, 
-                mode=self.mode
-            )
-            self.fw_aggregators.append(fw_aggregator)
-            
-            # Get neighbor embeddings
-            if layer == 0:
-                neigh_vec_hidden = tf.nn.embedding_lookup(embedded_node_rep, fw_sampled_neighbors)
-            else:
-                # Pad hidden states for lookup
-                padded_hidden = tf.concat([fw_hidden, tf.zeros([1, dim_mul * self.hidden_dim])], 0)
-                neigh_vec_hidden = tf.nn.embedding_lookup(padded_hidden, fw_sampled_neighbors)
-            
-            # Aggregate
-            fw_hidden = fw_aggregator((fw_hidden, neigh_vec_hidden, fw_sampled_neighbors_len))
-            
-            if self.bidirectional:
-                bw_aggregator = MeanAggregator(
-                    dim_mul * self.hidden_dim, 
-                    self.hidden_dim, 
-                    concat=self.concat, 
-                    mode=self.mode
-                )
-                self.bw_aggregators.append(bw_aggregator)
-                
-                if layer == 0:
-                    neigh_vec_hidden = tf.nn.embedding_lookup(embedded_node_rep, bw_sampled_neighbors)
-                else:
-                    padded_hidden = tf.concat([bw_hidden, tf.zeros([1, dim_mul * self.hidden_dim])], 0)
-                    neigh_vec_hidden = tf.nn.embedding_lookup(padded_hidden, bw_sampled_neighbors)
-                
-                bw_hidden = bw_aggregator((bw_hidden, neigh_vec_hidden, bw_sampled_neighbors_len))
-        
-        # Reshape hidden states
-        fw_hidden = tf.reshape(fw_hidden, [batch_size, seq_len, 2 * self.hidden_dim])
-        
-        if self.bidirectional:
-            bw_hidden = tf.reshape(bw_hidden, [batch_size, seq_len, 2 * self.hidden_dim])
-            encoder_outputs = tf.concat([fw_hidden, bw_hidden], axis=2)
-        else:
-            encoder_outputs = fw_hidden
-        
-        encoder_outputs = tf.nn.relu(encoder_outputs)
-        
-        # Create encoder state compatible with LSTM decoder
-        # Use max pooling over sequence to get final state
-        #final_state = tf.reduce_max(encoder_outputs, axis=1)
-        attn_logits = tf.layers.dense(encoder_outputs, 1, activation=None, name="readout_attn_logits")  # [B,N,1]
-        attn_weights = tf.nn.softmax(attn_logits, axis=1)  # [B,N,1]
-        attn_pool = tf.reduce_sum(encoder_outputs * attn_weights, axis=1)  # [B,D_out]
-        mean_pool = tf.reduce_mean(encoder_outputs, axis=1)
-        max_pool = tf.reduce_max(encoder_outputs, axis=1)
-        final_state = tf.layers.dense(
-            tf.concat([mean_pool, max_pool, attn_pool], axis=-1),  # [B,3*D_out]
-            units=(4 * self.hidden_dim) if self.bidirectional else (2 * self.hidden_dim),
-            activation=tf.tanh,
-            name="readout_proj"
-        )
-        # Create LSTM-compatible state tuple
-        if self.bidirectional:
-            state_size = 4 * self.hidden_dim
-        else:
-            state_size = 2 * self.hidden_dim
-            
-        # For multi-layer compatibility, create tuple of states
-        # The decoder expects states with dimension matching decoder_units
-        # If state_size > hidden_dim, we need to project it down
-        if state_size > self.hidden_dim:
-            # Project the state to match decoder expectations
-            with tf.variable_scope("state_projection"):
-                final_state_proj = tf.layers.dense(final_state, self.hidden_dim, 
-                                                  activation=None, 
-                                                  name="state_dense")
-        else:
-            final_state_proj = final_state
-            
-        if self.num_layers == 1:
-            encoder_state = tf.nn.rnn_cell.LSTMStateTuple(c=final_state_proj, h=final_state_proj)
-        else:
-            encoder_state = tuple([
-                tf.nn.rnn_cell.LSTMStateTuple(c=final_state_proj, h=final_state_proj)
-                for _ in range(self.num_layers)
-            ])
-        
-        return encoder_outputs, encoder_state
+                padded = tf.concat([bw_hidden, tf.zeros([1, dim_mul * hidden_dim])], 0)
+                bw_neigh_h = tf.nn.embedding_lookup(padded, bw_neighbors)
+            bw_hidden = bw_aggregator((bw_hidden, bw_neigh_h, neighbor_len))
 
+    width = 2 * hidden_dim
+    fw_hidden = tf.reshape(fw_hidden, [-1, nodes, width])
+    if DIRECTION == "bi":
+        bw_hidden = tf.reshape(bw_hidden, [-1, nodes, width])
+        hidden = tf.concat([fw_hidden, bw_hidden], axis=2)
+    else:
+        hidden = fw_hidden
 
-def create_graph2seq_encoder(encoder_inputs, encoder_units, num_layers, is_bidirectional, mode, scope_name="encoder"):
-    """
-    Factory function to create Graph2Seq encoder matching the original interface.
-    """
-    with tf.variable_scope(scope_name, reuse=tf.AUTO_REUSE):
-        input_dim = encoder_inputs.get_shape()[-1].value
-        encoder_adapter = Graph2SeqEncoderAdapter(
-            input_dim=input_dim,
-            hidden_dim=encoder_units,
-            num_layers=num_layers,
-            bidirectional=is_bidirectional,
-            mode=mode
-        )
-        
-        encoder_outputs, encoder_state = encoder_adapter.encode(encoder_inputs)
-        
-    return encoder_outputs, encoder_state
+    hidden = tf.nn.relu(hidden)
+    memory = tf.tanh(tf.layers.dense(hidden, hidden_dim, activation=None, name="decoder_memory"))
+
+    pooled = tf.reduce_max(hidden, axis=1)
+    states = []
+    for layer_id in range(num_decoder_layers):
+        projected = tf.layers.dense(
+            pooled, hidden_dim, activation=tf.tanh, name="decoder_state_%d" % layer_id)
+        states.append(LSTMStateTuple(c=projected, h=projected))
+    encoder_state = states[0] if num_decoder_layers == 1 else tuple(states)
+    return memory, encoder_state

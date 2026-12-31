@@ -1,5 +1,10 @@
 from env.base import MetaEnv
+from env.mec_offloaing_envs.channel import (
+    IDLE_MEC_MBPS, IDLE_V2V_MBPS, P_V2I_W, P_V2V_W, draw_n_other, mec_mbps,
+)
+from env.mec_offloaing_envs.energy import local_joules, mec_joules, v2v_joules
 from env.mec_offloaing_envs.offloading_task_graph import OffloadingTaskGraph
+from env.mec_offloaing_envs.deadlines import stamp, deadline_penalty
 
 from samplers.vectorized_env_executor import MetaIterativeEnvExecutor
 import numpy as np
@@ -7,52 +12,36 @@ import os
 
 class Resources(object):
     """
-    This class denotes the MEC server, Mobile devices, and V2V helper vehicles (computation resources)
+    This class denotes the MEC server and Mobile devices (computation resources)
 
     Args:
         mec_process_capable: computation capacity of the MEC server
         mobile_process_capable: computation capacity of the mobile device
         bandwidth_up: wireless uplink band width
         bandwidth_dl: wireless downlink band width
-        v2v_process_capable: computation capacity of V2V helper vehicle (default: same as mobile)
-        v2v_bandwidth: V2V communication bandwidth (default: 5.0 Mbps)
-        use_energy: boolean flag to enable energy optimization (default: False)
-        energy_config: dictionary with energy configuration parameters
     """
 
     def __init__(self, mec_process_capable,
-                  mobile_process_capable, bandwidth_up = 7.0, bandwidth_dl = 7.0,
-                  v2v_process_capable=None, v2v_bandwidth=5.0,
-                  use_energy=False, energy_config=None):
+                  mobile_process_capable, bandwidth_up = IDLE_MEC_MBPS, bandwidth_dl = IDLE_MEC_MBPS,
+                  bandwidth_v2v = IDLE_V2V_MBPS, v2v_process_capable = None,
+                  latency_weight = 0.8, energy_weight = 0.2,
+                  deadline_penalty_weight = 1.0,
+                  ptx = P_V2I_W, ptx_v2v = P_V2V_W):
+        self.mec_process_capble = mec_process_capable
         self.mec_process_capable = mec_process_capable
         self.mobile_process_capable = mobile_process_capable
-        self.mobile_process_available_time = 0.0
-        self.mec_process_available_time = 0.0
+        self.v2v_process_capable = mobile_process_capable if v2v_process_capable is None else v2v_process_capable
+        self.mobile_process_avaliable_time = 0.0
+        self.mec_process_avaliable_time = 0.0
 
         self.bandwidth_up = bandwidth_up
         self.bandwidth_dl = bandwidth_dl
-
-        # V2V parameters (Phase 1: same capacity as UE, lower bandwidth than MEC)
-        if v2v_process_capable is None:
-            v2v_process_capable = mobile_process_capable  # Same as UE
-        self.v2v_process_capable = v2v_process_capable
-        self.v2v_bandwidth = v2v_bandwidth
-        self.v2v_process_available_time = 0.0
-        self.v2v_channel_available_time = 0.0
-        
-        # Energy extension parameters
-        self.use_energy = use_energy
-        if energy_config is None:
-            energy_config = self._default_energy_config()
-        self.energy_config = energy_config
-        
-        # Store energy weights if enabled
-        if self.use_energy:
-            self.latency_weight = energy_config.get('latency_weight', 0.5)
-            self.energy_weight = energy_config.get('energy_weight', 0.5)
-        else:
-            self.latency_weight = 1.0
-            self.energy_weight = 0.0
+        self.bandwidth_v2v = bandwidth_v2v
+        self.latency_weight = latency_weight
+        self.energy_weight = energy_weight
+        self.deadline_penalty_weight = deadline_penalty_weight
+        self.ptx = ptx
+        self.ptx_v2v = ptx_v2v
 
     def up_transmission_cost(self, data):
         rate = self.bandwidth_up * (1024.0 * 1024.0 / 8.0)
@@ -62,10 +51,8 @@ class Resources(object):
         return transmission_time
 
     def reset(self):
-        self.mec_process_available_time = 0.0
-        self.mobile_process_available_time = 0.0
-        self.v2v_process_available_time = 0.0
-        self.v2v_channel_available_time = 0.0
+        self.mec_process_avaliable_time = 0.0
+        self.mobile_process_avaliable_time = 0.0
 
     def dl_transmission_cost(self, data):
         rate = self.bandwidth_dl * (1024.0 * 1024.0 / 8.0)
@@ -73,116 +60,30 @@ class Resources(object):
 
         return transmission_time
 
+    def v2v_transmission_cost(self, data):
+        rate = self.bandwidth_v2v * (1024.0 * 1024.0 / 8.0)
+        return data / rate
+
+    def v2v_execution_cost(self, data):
+        return self._computation_cost(data, self.v2v_process_capable)
+
     def locally_execution_cost(self, data):
         return self._computation_cost(data, self.mobile_process_capable)
 
     def mec_execution_cost(self, data):
-        return self._computation_cost(data, self.mec_process_capable)
-
-    def v2v_transmission_cost(self, data):
-        """V2V transmission cost (Phase 1: same model as MEC, no distance factor)"""
-        rate = self.v2v_bandwidth * (1024.0 * 1024.0 / 8.0)
-        transmission_time = data / rate
-        return transmission_time
-
-    def v2v_execution_cost(self, data):
-        """V2V execution cost"""
-        return self._computation_cost(data, self.v2v_process_capable)
+        return self._computation_cost(data, self.mec_process_capble)
 
     def _computation_cost(self, data, processing_power):
         computation_time = data / processing_power
 
         return computation_time
-    
-    def _default_energy_config(self):
-        """Default energy configuration parameters"""
-        return {
-            'rho': 1.0,           # Local computation energy coefficient
-            'f_l': 1.0,           # Local CPU frequency (normalized)
-            'zeta': 2.0,          # CPU frequency exponent
-            'ptx': 0.1,           # MEC transmission power (Watts)
-            'prx': 0.05,          # MEC reception power (Watts)
-            'ptx_v2v': 0.06,      # V2V transmission power (Watts, typically < ptx)
-            'prx_v2v': 0.03,      # V2V reception power (Watts, typically < prx)
-            'rho_v2v': 0.7,       # V2V computation energy coefficient (70% of local)
-            'f_v2v': 1.0,         # V2V CPU frequency (normalized, same as local)
-            'latency_weight': 0.5, # Weight for latency in combined reward
-            'energy_weight': 0.5,  # Weight for energy in combined reward
-            'normalize_energy': True,  # Whether to normalize energy rewards
-        }
-    
-    def compute_local_energy(self, execution_time):
-        """Compute energy consumption for local execution
-        
-        Args:
-            execution_time: Local execution time
-            
-        Returns:
-            Energy consumption (0.0 if use_energy=False)
-        """
-        if not self.use_energy:
-            return 0.0
-        return execution_time * self.energy_config['rho'] * \
-               (self.energy_config['f_l'] ** self.energy_config['zeta'])
-    
-    def compute_transmission_energy(self, uplink_time, downlink_time):
-        """Compute energy consumption for MEC transmission
-        
-        Args:
-            uplink_time: Uplink transmission time
-            downlink_time: Downlink transmission time
-            
-        Returns:
-            Energy consumption (0.0 if use_energy=False)
-        """
-        if not self.use_energy:
-            return 0.0
-        return (uplink_time * self.energy_config['ptx'] + 
-                downlink_time * self.energy_config['prx'])
-    
-    def compute_v2v_transmission_energy(self, uplink_time, downlink_time):
-        """Compute energy consumption for V2V transmission
-        
-        Args:
-            uplink_time: V2V uplink transmission time
-            downlink_time: V2V downlink transmission time
-            
-        Returns:
-            Energy consumption (0.0 if use_energy=False)
-        """
-        if not self.use_energy:
-            return 0.0
-        
-        # Use V2V-specific transmission parameters (separate from MEC)
-        ptx_v2v = self.energy_config.get('ptx_v2v', self.energy_config['ptx'] * 0.6)
-        prx_v2v = self.energy_config.get('prx_v2v', self.energy_config['prx'] * 0.6)
-        
-        return (uplink_time * ptx_v2v + downlink_time * prx_v2v)
-    
-    def compute_v2v_energy(self, execution_time):
-        """Compute energy consumption for V2V execution on helper vehicle
-        
-        Args:
-            execution_time: V2V execution time on helper vehicle
-            
-        Returns:
-            Energy consumption (0.0 if use_energy=False)
-        """
-        if not self.use_energy:
-            return 0.0
-        
-        # Use reduced coefficient compared to local (e.g., 0.6-0.8 of local rho)
-        rho_v2v = self.energy_config.get('rho_v2v', self.energy_config['rho'] * 0.7)
-        f_v2v = self.energy_config.get('f_v2v', self.energy_config['f_l'])
-        zeta = self.energy_config['zeta']
-        
-        return execution_time * rho_v2v * (f_v2v ** zeta)
 
 class OffloadingEnvironment(MetaEnv):
     def __init__(self, resource_cluster, batch_size,
                  graph_number,
-                 graph_file_paths, time_major):
+                 graph_file_paths, time_major, interferer_rng=None):
         self.resource_cluster = resource_cluster
+        self._interferer_rng = interferer_rng if interferer_rng is not None else np.random.RandomState()
         self.task_graphs_batchs = []
         self.encoder_batchs = []
         self.encoder_lengths = []
@@ -303,22 +204,14 @@ class OffloadingEnvironment(MetaEnv):
 
             plan_batch.append(plan_sequence)
 
-        # Get rewards and optionally energy
-        result = self.get_reward_batch_step_by_step(plan_batch,
-                                                     task_graph_batch,
-                                                     max_running_time_batch,
-                                                     min_running_time_batch)
-        
-        if self.resource_cluster.use_energy:
-            reward_batch, task_finish_time, energy_batch = result
-            # Include energy in info for logging
-            info = (task_finish_time, energy_batch)
-        else:
-            reward_batch, task_finish_time = result
-            info = task_finish_time
+        reward_batch, task_finish_time= self.get_reward_batch_step_by_step(plan_batch,
+                                                  task_graph_batch,
+                                                  max_running_time_batch,
+                                                  min_running_time_batch)
 
         done = True
         observation = np.array(self.encoder_batchs[self.task_id])
+        info = task_finish_time
 
         return observation, reward_batch, done, info
 
@@ -353,6 +246,8 @@ class OffloadingEnvironment(MetaEnv):
 
         for i in range(graph_number):
             task_graph = OffloadingTaskGraph(graph_file_path + str(i) + '.gv')
+            self._bind_mec_interferers(task_graph, draw_n_other(self._interferer_rng))
+            stamp(task_graph, self.resource_cluster)
             task_graph_list.append(task_graph)
 
             max_time, min_time = self.calculate_max_min_runningcost(task_graph.max_data_size,
@@ -365,6 +260,7 @@ class OffloadingEnvironment(MetaEnv):
 
             task_encode = np.array(task_graph.encode_point_sequence_with_ranking_and_cost(scheduling_sequence,
                                                                                           self.resource_cluster), dtype=np.float32)
+            self._set_energy_bounds(task_graph, scheduling_sequence)
             encoder_list.append(task_encode)
 
         for i in range(int(graph_number / batch_size)):
@@ -395,252 +291,157 @@ class OffloadingEnvironment(MetaEnv):
     def calculate_max_min_runningcost(self, max_data_size, min_data_size):
         max_time = max( [self.resource_cluster.up_transmission_cost(max_data_size),
                          self.resource_cluster.dl_transmission_cost(max_data_size),
-                         self.resource_cluster.locally_execution_cost(max_data_size),
-                         self.resource_cluster.v2v_transmission_cost(max_data_size)] )
+                         self.resource_cluster.locally_execution_cost(max_data_size)] )
 
         min_time = self.resource_cluster.mec_execution_cost(min_data_size)
 
         return max_time, min_time
 
+    def _set_energy_bounds(self, task_graph, order):
+        totals = []
+        for action in (0, 1, 2):
+            plan = [(task_id, action) for task_id in order]
+            _, _, step_energy, _ = self.get_scheduling_cost_step_by_step(plan, task_graph)
+            totals.append(float(np.sum(step_energy)))
+        task_graph.energy_min = min(totals)
+        task_graph.energy_max = max(totals)
+
+    def _bind_mec_interferers(self, task_graph, n_other):
+        """One N for the whole graph. V2V bandwidth stays the empty-channel rate."""
+        task_graph.n_mec = int(n_other)
+        task_graph.mec_mbps = float(mec_mbps(task_graph.n_mec))
+        self._use_graph_channel(task_graph)
+
+    def _use_graph_channel(self, task_graph):
+        n_other = int(getattr(task_graph, "n_mec", 0))
+        mbps = getattr(task_graph, "mec_mbps", None)
+        if mbps is None:
+            mbps = float(mec_mbps(n_other))
+            task_graph.n_mec = n_other
+            task_graph.mec_mbps = mbps
+        self.resource_cluster.bandwidth_up = float(mbps)
+        self.resource_cluster.bandwidth_dl = float(mbps)
+        self.resource_cluster.bandwidth_v2v = IDLE_V2V_MBPS
+
     def get_scheduling_cost_step_by_step(self, plan, task_graph):
+        self._use_graph_channel(task_graph)
         cloud_avaliable_time = 0.0
-        ws_avaliable_time =0.0
+        ws_avaliable_time = 0.0
+        wr_avaliable_time = 0.0
         local_avaliable_time = 0.0
-        # V2V availability (separate from MEC)
-        v2v_available_time = 0.0
-        v2v_channel_available_time = 0.0
+        v2v_ul_avaliable_time = 0.0
+        v2v_cpu_avaliable_time = 0.0
+        v2v_dl_avaliable_time = 0.0
 
-        # running time on local processor
         T_l = [0] * task_graph.task_number
-        # running time on sending channel
         T_ul = [0] * task_graph.task_number
-        #running time on receiving channel
         T_dl = [0] * task_graph.task_number
-        # V2V transmission times
-        T_v2v_ul = [0] * task_graph.task_number
-        T_v2v_dl = [0] * task_graph.task_number
 
-        # finish time on cloud for each task
         FT_cloud = [0] * task_graph.task_number
-        # finish time on sending channel for each task
         FT_ws = [0] * task_graph.task_number
-        # finish time locally for each task
         FT_locally = [0] * task_graph.task_number
-        # finish time recieving channel for each task
         FT_wr = [0] * task_graph.task_number
-        # V2V finish times
         FT_v2v_ul = [0] * task_graph.task_number
-        FT_v2v_exec = [0] * task_graph.task_number
+        FT_v2v_cpu = [0] * task_graph.task_number
         FT_v2v_dl = [0] * task_graph.task_number
         current_FT = 0.0
         return_latency = []
         return_energy = []
+        return_ready = []
 
         for item in plan:
             i = item[0]
             task = task_graph.task_list[i]
             x = item[1]
+            preds = task_graph.pre_task_sets[i]
+            energy = 0.0
 
-            # locally scheduling
             if x == 0:
-                if len(task_graph.pre_task_sets[i]) != 0:
+                if len(preds) != 0:
                     start_time = max(local_avaliable_time,
-                                     max([max(FT_locally[j], FT_wr[j], FT_v2v_dl[j]) for j in task_graph.pre_task_sets[i]]))
+                                     max([max(FT_locally[j], FT_wr[j], FT_v2v_dl[j]) for j in preds]))
                 else:
                     start_time = local_avaliable_time
 
                 T_l[i] = self.resource_cluster.locally_execution_cost(task.processing_data_size)
                 FT_locally[i] = start_time + T_l[i]
                 local_avaliable_time = FT_locally[i]
-
                 task_finish_time = FT_locally[i]
+                energy = local_joules(task.processing_data_size)
+            elif x == 2:
+                pred_ready = 0.0 if len(preds) == 0 else max(
+                    max(FT_locally[j], FT_wr[j], FT_v2v_dl[j]) for j in preds)
+                t_ul = self.resource_cluster.v2v_transmission_cost(task.processing_data_size)
+                FT_v2v_ul[i] = max(v2v_ul_avaliable_time, pred_ready) + t_ul
+                v2v_ul_avaliable_time = FT_v2v_ul[i]
 
-                # calculate the energy consumption
-                if self.resource_cluster.use_energy:
-                    energy_consumption = self.resource_cluster.compute_local_energy(T_l[i])
-                    return_energy.append(energy_consumption)
-                else:
-                    return_energy.append(0.0)
-            # MEC scheduling
-            elif x == 1:
-                if len(task_graph.pre_task_sets[i]) != 0:
+                helper_pred = 0.0 if len(preds) == 0 else max(FT_v2v_cpu[j] for j in preds)
+                t_exec = self.resource_cluster.v2v_execution_cost(task.processing_data_size)
+                FT_v2v_cpu[i] = max(v2v_cpu_avaliable_time, FT_v2v_ul[i], helper_pred) + t_exec
+                v2v_cpu_avaliable_time = FT_v2v_cpu[i]
+
+                t_dl = self.resource_cluster.v2v_transmission_cost(task.transmission_data_size)
+                FT_v2v_dl[i] = max(v2v_dl_avaliable_time, FT_v2v_cpu[i]) + t_dl
+                v2v_dl_avaliable_time = FT_v2v_dl[i]
+                task_finish_time = FT_v2v_dl[i]
+                energy = v2v_joules(task.processing_data_size, t_ul, t_dl)
+            else:
+                if len(preds) != 0:
                     ws_start_time = max(ws_avaliable_time,
-                                        max([max(FT_locally[j], FT_ws[j])  for j in task_graph.pre_task_sets[i]]))
+                                        max([max(FT_locally[j], FT_ws[j], FT_v2v_dl[j]) for j in preds]))
 
                     T_ul[i] = self.resource_cluster.up_transmission_cost(task.processing_data_size)
                     ws_finish_time = ws_start_time + T_ul[i]
                     FT_ws[i] = ws_finish_time
                     ws_avaliable_time = ws_finish_time
 
-                    cloud_start_time = max( cloud_avaliable_time,
-                                            max([max(FT_ws[i], FT_cloud[j]) for j in task_graph.pre_task_sets[i]]))
+                    cloud_start_time = max(cloud_avaliable_time,
+                                           max([max(FT_ws[i], FT_cloud[j]) for j in preds]))
                     cloud_finish_time = cloud_start_time + self.resource_cluster.mec_execution_cost(task.processing_data_size)
                     FT_cloud[i] = cloud_finish_time
-                    # print("task {}, Cloud finish time {}".format(i, FT_cloud[i]))
                     cloud_avaliable_time = cloud_finish_time
 
-                    wr_start_time = FT_cloud[i]
+                    wr_start_time = max(wr_avaliable_time, FT_cloud[i])
                     T_dl[i] = self.resource_cluster.dl_transmission_cost(task.transmission_data_size)
                     wr_finish_time = wr_start_time + T_dl[i]
                     FT_wr[i] = wr_finish_time
-
-                    # calculate the energy consumption
-                    if self.resource_cluster.use_energy:
-                        energy_consumption = self.resource_cluster.compute_transmission_energy(T_ul[i], T_dl[i])
-                        return_energy.append(energy_consumption)
-                    else:
-                        return_energy.append(0.0)
-
+                    wr_avaliable_time = wr_finish_time
                 else:
                     ws_start_time = ws_avaliable_time
                     T_ul[i] = self.resource_cluster.up_transmission_cost(task.processing_data_size)
                     ws_finish_time = ws_start_time + T_ul[i]
                     FT_ws[i] = ws_finish_time
+                    ws_avaliable_time = ws_finish_time
 
                     cloud_start_time = max(cloud_avaliable_time, FT_ws[i])
                     cloud_finish_time = cloud_start_time + self.resource_cluster.mec_execution_cost(task.processing_data_size)
                     FT_cloud[i] = cloud_finish_time
                     cloud_avaliable_time = cloud_finish_time
 
-                    wr_start_time = FT_cloud[i]
+                    wr_start_time = max(wr_avaliable_time, FT_cloud[i])
                     T_dl[i] = self.resource_cluster.dl_transmission_cost(task.transmission_data_size)
                     wr_finish_time = wr_start_time + T_dl[i]
                     FT_wr[i] = wr_finish_time
-
-                    # calculate the energy consumption
-                    if self.resource_cluster.use_energy:
-                        energy_consumption = self.resource_cluster.compute_transmission_energy(T_ul[i], T_dl[i])
-                        return_energy.append(energy_consumption)
-                    else:
-                        return_energy.append(0.0)
+                    wr_avaliable_time = wr_finish_time
 
                 task_finish_time = wr_finish_time
-            # V2V scheduling
-            elif x == 2:
-                # V2V uses a shared half-duplex channel: uplink and downlink cannot occur simultaneously
-                # Channel must be free before starting uplink, and free again before starting downlink
-                
-                # Step 1: Determine when V2V uplink can start
-                # Must wait for: (a) channel availability, (b) predecessor task completions
-                if len(task_graph.pre_task_sets[i]) != 0:
-                    # Predecessors can finish on local (FT_locally), MEC (FT_wr), or V2V (FT_v2v_dl)
-                    # Note: For V2V predecessors, we use FT_v2v_dl (downlink completion) because
-                    # results must be received back at the source vehicle before next task can start
-                    v2v_ul_start_time = max(v2v_channel_available_time,
-                                            max([max(FT_locally[j], FT_wr[j], FT_v2v_dl[j]) 
-                                                 for j in task_graph.pre_task_sets[i]]))
-                else:
-                    v2v_ul_start_time = v2v_channel_available_time
+                energy = mec_joules(T_ul[i], T_dl[i])
 
-                # Step 2: V2V uplink transmission (uses shared channel)
-                T_v2v_ul[i] = self.resource_cluster.v2v_transmission_cost(task.processing_data_size)
-                v2v_ul_finish_time = v2v_ul_start_time + T_v2v_ul[i]
-                FT_v2v_ul[i] = v2v_ul_finish_time
-                # Channel becomes available after uplink completes
-                v2v_channel_available_time = v2v_ul_finish_time
-
-                # Step 3: V2V execution (on helper vehicle, independent of channel)
-                # Must wait for: (a) helper vehicle availability, (b) uplink completion, (c) predecessor dependencies
-                if len(task_graph.pre_task_sets[i]) != 0:
-                    # Predecessors can finish locally (FT_locally), on MEC (FT_wr), or on V2V (FT_v2v_exec)
-                    # Note: For execution, we use FT_v2v_exec (not FT_v2v_dl) because execution
-                    # can start as soon as the task finishes processing, before results are transmitted back
-                    v2v_exec_start_time = max(v2v_available_time, FT_v2v_ul[i],
-                                              max([max(FT_locally[j], FT_wr[j], FT_v2v_exec[j]) 
-                                                   for j in task_graph.pre_task_sets[i]]))
-                else:
-                    v2v_exec_start_time = max(v2v_available_time, FT_v2v_ul[i])
-                
-                exec_time = self.resource_cluster.v2v_execution_cost(task.processing_data_size)
-                v2v_exec_finish_time = v2v_exec_start_time + exec_time
-                FT_v2v_exec[i] = v2v_exec_finish_time
-                v2v_available_time = v2v_exec_finish_time
-
-                # Step 4: V2V downlink transmission (uses shared channel, must wait for channel availability)
-                # Channel may have been used by other tasks' uplinks/downlinks since uplink completed
-                # Downlink can start when: (a) execution completes, (b) channel is free
-                v2v_dl_start_time = max(v2v_exec_finish_time, v2v_channel_available_time)
-                T_v2v_dl[i] = self.resource_cluster.v2v_transmission_cost(task.transmission_data_size)
-                v2v_dl_finish_time = v2v_dl_start_time + T_v2v_dl[i]
-                FT_v2v_dl[i] = v2v_dl_finish_time
-                # Channel becomes available after downlink completes
-                v2v_channel_available_time = v2v_dl_finish_time
-
-                task_finish_time = v2v_dl_finish_time
-
-                # calculate the energy consumption for V2V (transmission + computation)
-                if self.resource_cluster.use_energy:
-                    # Transmission energy (uplink + downlink) - uses V2V-specific parameters
-                    transmission_energy = self.resource_cluster.compute_v2v_transmission_energy(T_v2v_ul[i], T_v2v_dl[i])
-                    
-                    # Computation energy on helper vehicle (less than local)
-                    computation_energy = self.resource_cluster.compute_v2v_energy(exec_time)
-                    
-                    # Total V2V energy
-                    energy_consumption = transmission_energy + computation_energy
-                    return_energy.append(energy_consumption)
-                else:
-                    return_energy.append(0.0)
-            else:
-                # Invalid action value
-                raise ValueError(f"Invalid action value: {x}. Expected 0 (local), 1 (MEC), or 2 (V2V)")
-
-            # print("task  {} finish time is {}".format(i , task_finish_time))
             delta_make_span = max(task_finish_time, current_FT) - current_FT
             current_FT = max(task_finish_time, current_FT)
             return_latency.append(delta_make_span)
+            return_energy.append(energy)
+            return_ready.append(task_finish_time)
 
-        # Return based on energy flag for backward compatibility
-        if self.resource_cluster.use_energy:
-            return return_latency, current_FT, return_energy
-        else:
-            return return_latency, current_FT
+        return return_latency, current_FT, return_energy, return_ready
 
     def score_func(self, cost, max_time, min_time):
-        """Score function that handles both scalars and lists/arrays.
-        
-        For lists/arrays, computes element-wise scoring.
-        """
-        cost = np.asarray(cost)
         return -(cost - min_time) / (max_time - min_time)
-    
-    def _compute_energy_bounds(self, task_graph, max_time, min_time):
-        """Compute theoretical min/max energy consumption for normalization
-        
-        Args:
-            task_graph: Task graph object
-            max_time: Maximum running time (for reference)
-            min_time: Minimum running time (for reference)
-            
-        Returns:
-            tuple: (max_energy, min_energy) or (0.0, 0.0) if energy disabled
-        """
-        if not self.resource_cluster.use_energy:
-            return 0.0, 0.0
-        
-        # Max energy: All tasks executed locally
-        max_energy = sum([
-            self.resource_cluster.compute_local_energy(
-                task.processing_data_size / self.resource_cluster.mobile_process_capable
-            ) for task in task_graph.task_list
-        ])
-        
-        # Min energy: All tasks offloaded (minimal transmission)
-        min_energy = sum([
-            self.resource_cluster.compute_transmission_energy(
-                self.resource_cluster.up_transmission_cost(task.processing_data_size),
-                self.resource_cluster.dl_transmission_cost(task.transmission_data_size)
-            ) for task in task_graph.task_list
-        ])
-        
-        return max_energy, min_energy
 
     def get_reward_batch_step_by_step(self, action_sequence_batch, task_graph_batch,
                                       max_running_time_batch, min_running_time_batch):
         target_batch = []
         task_finish_time_batch = []
-        energy_batch = []  # NEW: Energy batch for logging
-        
         for i in range(len(action_sequence_batch)):
             max_running_time = max_running_time_batch[i]
             min_running_time = min_running_time_batch[i]
@@ -648,288 +449,182 @@ class OffloadingEnvironment(MetaEnv):
             task_graph = task_graph_batch[i]
             self.resource_cluster.reset()
             plan = action_sequence_batch[i]
-            
-            # Get latency and optionally energy
-            if self.resource_cluster.use_energy:
-                cost, task_finish_time, energy = self.get_scheduling_cost_step_by_step(plan, task_graph)
-                
-                # Compute energy bounds for normalization
-                max_energy, min_energy = self._compute_energy_bounds(
-                    task_graph, max_running_time, min_running_time)
-                
-                # Sum energy to get total energy consumption
-                total_energy = np.sum(energy) if isinstance(energy, (list, np.ndarray)) else energy
-                
-                # Normalize energy (handle edge case where max == min)
-                if max_energy > min_energy:
-                    total_energy_score = self.score_func(total_energy, max_energy, min_energy)
-                    # Distribute energy score proportionally across steps
-                    if len(energy) > 0 and total_energy > 0:
-                        energy_proportions = np.array(energy) / total_energy
-                        energy_score = total_energy_score * energy_proportions
-                    elif len(energy) > 0:
-                        # If total_energy is 0, distribute score equally
-                        energy_score = np.full_like(energy, total_energy_score / len(energy), dtype=float)
-                    else:
-                        energy_score = np.array([total_energy_score])
-                else:
-                    # If no variation, set to zero
-                    energy_score = np.zeros_like(energy)
-                
-                # Normalize latency - cost is incremental latencies, normalize element-wise
-                latency_score = self.score_func(cost, max_running_time, min_running_time)
-                
-                # Combine rewards
-                combined_score = (self.resource_cluster.latency_weight * latency_score + 
-                                self.resource_cluster.energy_weight * energy_score)
-                
-                target_batch.append(combined_score)
-                energy_batch.append(energy)
-            else:
-                # Original behavior - backward compatible
-                cost, task_finish_time = self.get_scheduling_cost_step_by_step(plan, task_graph)
-                latency = self.score_func(cost, max_running_time, min_running_time)
-                score = np.array(latency)
-                target_batch.append(score)
-                energy_batch.append([])  # Empty for backward compatibility
-            
+            cost, task_finish_time, step_energy, ready_times = self.get_scheduling_cost_step_by_step(plan, task_graph)
+
+            latency = self.score_func(np.asarray(cost, dtype=np.float64), max_running_time, min_running_time)
+            energy_total = float(np.sum(step_energy))
+            energy_span = max(float(task_graph.energy_max) - float(task_graph.energy_min), 1e-8)
+            energy_score = -(energy_total - float(task_graph.energy_min)) / energy_span
+            energy_each = energy_score / float(len(plan))
+            penalties = [
+                deadline_penalty(task_graph.task_list[task_id], ready)
+                for (task_id, _), ready in zip(plan, ready_times)
+            ]
+            score = (self.resource_cluster.latency_weight * np.asarray(latency)
+                     + self.resource_cluster.energy_weight * energy_each
+                     - self.resource_cluster.deadline_penalty_weight * np.asarray(penalties, dtype=np.float64))
+            target_batch.append(score)
             task_finish_time_batch.append(task_finish_time)
 
         target_batch = np.array(target_batch)
-        
-        # Return based on energy flag for backward compatibility
-        if self.resource_cluster.use_energy:
-            return target_batch, task_finish_time_batch, energy_batch
-        else:
-            return target_batch, task_finish_time_batch
+        return target_batch, task_finish_time_batch
+
+    def _heft_order(self, task_graph):
+        """Upward rank with the fastest of local, MEC, and V2V.
+
+        Does not replace `prioritize_sequence`. Training still ranks with
+        min(local, MEC) only.
+        """
+        cluster = self.resource_cluster
+        weight = [0.0] * task_graph.task_number
+        for i, task in enumerate(task_graph.task_list):
+            local = cluster.locally_execution_cost(task.processing_data_size)
+            mec = (cluster.up_transmission_cost(task.processing_data_size)
+                   + cluster.mec_execution_cost(task.processing_data_size)
+                   + cluster.dl_transmission_cost(task.transmission_data_size))
+            v2v = (cluster.v2v_transmission_cost(task.processing_data_size)
+                   + cluster.v2v_execution_cost(task.processing_data_size)
+                   + cluster.v2v_transmission_cost(task.transmission_data_size))
+            weight[i] = min(local, mec, v2v)
+
+        rank_dict = [-1.0] * task_graph.task_number
+
+        def rank(task_index):
+            if rank_dict[task_index] != -1.0:
+                return rank_dict[task_index]
+            succs = task_graph.succ_task_sets[task_index]
+            if len(succs) == 0:
+                rank_dict[task_index] = weight[task_index]
+            else:
+                rank_dict[task_index] = weight[task_index] + max(rank(j) for j in succs)
+            return rank_dict[task_index]
+
+        for i in range(task_graph.task_number):
+            rank(i)
+        return [int(i) for i in np.argsort(rank_dict)[::-1]]
+
+    def _earliest_of_three(self, task_graph, order):
+        """One pass. Each task takes the channel that finishes first.
+
+        Queues match `get_scheduling_cost_step_by_step`. A rejected channel
+        does not move its clock. Equal finish times keep MEC, then local.
+        """
+        self._use_graph_channel(task_graph)
+        cluster = self.resource_cluster
+        n = task_graph.task_number
+        local_free = ws_free = cloud_free = wr_free = 0.0
+        v2v_ul_free = v2v_cpu_free = v2v_dl_free = 0.0
+        ft_local = [0.0] * n
+        ft_ws = [0.0] * n
+        ft_cloud = [0.0] * n
+        ft_wr = [0.0] * n
+        ft_v2v_ul = [0.0] * n
+        ft_v2v_cpu = [0.0] * n
+        ft_v2v_dl = [0.0] * n
+        plan = []
+
+        for i in order:
+            task = task_graph.task_list[i]
+            preds = task_graph.pre_task_sets[i]
+            if len(preds) == 0:
+                full = 0.0
+                mec_data = 0.0
+                parent_cloud = 0.0
+                parent_vcpu = 0.0
+            else:
+                full = max(max(ft_local[j], ft_wr[j], ft_v2v_dl[j]) for j in preds)
+                mec_data = max(max(ft_local[j], ft_ws[j], ft_v2v_dl[j]) for j in preds)
+                parent_cloud = max(ft_cloud[j] for j in preds)
+                parent_vcpu = max(ft_v2v_cpu[j] for j in preds)
+
+            local_ft = max(local_free, full) + cluster.locally_execution_cost(task.processing_data_size)
+
+            ws_ft = max(ws_free, mec_data) + cluster.up_transmission_cost(task.processing_data_size)
+            cloud_ft = max(cloud_free, ws_ft, parent_cloud) + cluster.mec_execution_cost(task.processing_data_size)
+            wr_ft = max(wr_free, cloud_ft) + cluster.dl_transmission_cost(task.transmission_data_size)
+
+            vul_ft = max(v2v_ul_free, full) + cluster.v2v_transmission_cost(task.processing_data_size)
+            vcpu_ft = max(v2v_cpu_free, vul_ft, parent_vcpu) + cluster.v2v_execution_cost(task.processing_data_size)
+            vdl_ft = max(v2v_dl_free, vcpu_ft) + cluster.v2v_transmission_cost(task.transmission_data_size)
+
+            action = 1
+            chosen = wr_ft
+            if local_ft < chosen:
+                action = 0
+                chosen = local_ft
+            if vdl_ft < chosen:
+                action = 2
+
+            ft_local[i] = ft_ws[i] = ft_cloud[i] = ft_wr[i] = 0.0
+            ft_v2v_ul[i] = ft_v2v_cpu[i] = ft_v2v_dl[i] = 0.0
+            if action == 0:
+                ft_local[i] = local_ft
+                local_free = local_ft
+            elif action == 2:
+                ft_v2v_ul[i] = vul_ft
+                ft_v2v_cpu[i] = vcpu_ft
+                ft_v2v_dl[i] = vdl_ft
+                v2v_ul_free = vul_ft
+                v2v_cpu_free = vcpu_ft
+                v2v_dl_free = vdl_ft
+            else:
+                ft_ws[i] = ws_ft
+                ft_cloud[i] = cloud_ft
+                ft_wr[i] = wr_ft
+                ws_free = ws_ft
+                cloud_free = cloud_ft
+                wr_free = wr_ft
+            plan.append((i, action))
+
+        finish_time = max(max(ft_wr), max(ft_local), max(ft_v2v_dl))
+        return plan, finish_time
 
     def greedy_solution(self):
+        """Earliest of local, MEC, and V2V, in the training rank order."""
         result_plan = []
         finish_time_batchs = []
-        energy_batchs = []  # Track energy for greedy solution
-        
         for task_graph_batch in self.task_graphs_batchs:
             plan_batchs = []
             finish_time_plan = []
-            energy_plan = []  # Energy per task graph
-            
             for task_graph in task_graph_batch:
-                cloud_avaliable_time = 0.0
-                ws_avaliable_time = 0.0
-                local_avaliable_time = 0.0
-                # V2V availability (separate from MEC)
-                v2v_available_time = 0.0
-                v2v_channel_available_time = 0.0
-
-                # finish time on cloud for each task
-                FT_cloud = [0] * task_graph.task_number
-                # finish time on sending channel for each task
-                FT_ws = [0] * task_graph.task_number
-                # finish time locally for each task
-                FT_locally = [0] * task_graph.task_number
-                # finish time recieving channel for each task
-                FT_wr = [0] * task_graph.task_number
-                # V2V finish times
-                FT_v2v_ul = [0] * task_graph.task_number
-                FT_v2v_exec = [0] * task_graph.task_number
-                FT_v2v_dl = [0] * task_graph.task_number
-                
-                # Energy tracking
-                total_energy = 0.0
-                T_l = [0] * task_graph.task_number
-                T_ul = [0] * task_graph.task_number
-                T_dl = [0] * task_graph.task_number
-                T_v2v_ul = [0] * task_graph.task_number
-                T_v2v_dl = [0] * task_graph.task_number
-                
-                plan = []
-
-                for i in task_graph.prioritize_sequence:
-                    task = task_graph.task_list[i]
-
-                    # calculate the local finish time
-                    if len(task_graph.pre_task_sets[i]) != 0:
-                        start_time = max(local_avaliable_time,
-                                         max([max(FT_locally[j], FT_wr[j], FT_v2v_dl[j]) for j in task_graph.pre_task_sets[i]]))
-                    else:
-                        start_time = local_avaliable_time
-
-                    local_running_time = self.resource_cluster.locally_execution_cost(task.processing_data_size)
-                    FT_locally[i] = start_time + local_running_time
-                    T_l[i] = local_running_time
-
-                    # calculate the MEC finish time
-                    if len(task_graph.pre_task_sets[i]) != 0:
-                        ws_start_time = max(ws_avaliable_time,
-                                            max([max(FT_locally[j], FT_ws[j]) for j in task_graph.pre_task_sets[i]]))
-                        T_ul[i] = self.resource_cluster.up_transmission_cost(task.processing_data_size)
-                        FT_ws[i] = ws_start_time + T_ul[i]
-                        cloud_start_time = max(cloud_avaliable_time,
-                                               max([max(FT_ws[i], FT_cloud[j]) for j in task_graph.pre_task_sets[i]]))
-                        cloud_finish_time = cloud_start_time + self.resource_cluster.mec_execution_cost(
-                            task.processing_data_size)
-                        FT_cloud[i] = cloud_finish_time
-                        # print("task {}, Cloud finish time {}".format(i, FT_cloud[i]))
-                        wr_start_time = FT_cloud[i]
-                        T_dl[i] = self.resource_cluster.dl_transmission_cost(task.transmission_data_size)
-                        wr_finish_time = wr_start_time + T_dl[i]
-                        FT_wr[i] = wr_finish_time
-                    else:
-                        ws_start_time = ws_avaliable_time
-                        T_ul[i] = self.resource_cluster.up_transmission_cost(task.processing_data_size)
-                        ws_finish_time = ws_start_time + T_ul[i]
-                        FT_ws[i] = ws_finish_time
-
-                        cloud_start_time = max(cloud_avaliable_time, FT_ws[i])
-                        FT_cloud[i] = cloud_start_time + self.resource_cluster.mec_execution_cost(
-                            task.processing_data_size)
-                        T_dl[i] = self.resource_cluster.dl_transmission_cost(task.transmission_data_size)
-                        FT_wr[i] = FT_cloud[i] + T_dl[i]
-
-                    # Calculate the V2V finish time
-                    # V2V uses a shared half-duplex channel: uplink and downlink cannot occur simultaneously
-                    # Note: In greedy solution, we calculate finish times assuming current resource availability,
-                    # then update resources only if this task is selected
-                    
-                    # Step 1: V2V uplink start time
-                    # Must wait for: (a) channel availability, (b) predecessor task completions
-                    if len(task_graph.pre_task_sets[i]) != 0:
-                        # Predecessors can finish on local (FT_locally), MEC (FT_wr), or V2V (FT_v2v_dl)
-                        v2v_ul_start_time = max(v2v_channel_available_time,
-                                                max([max(FT_locally[j], FT_wr[j], FT_v2v_dl[j]) 
-                                                     for j in task_graph.pre_task_sets[i]]))
-                    else:
-                        v2v_ul_start_time = v2v_channel_available_time
-                    
-                    # Step 2: V2V uplink transmission
-                    T_v2v_ul[i] = self.resource_cluster.v2v_transmission_cost(task.processing_data_size)
-                    FT_v2v_ul[i] = v2v_ul_start_time + T_v2v_ul[i]
-                    # Channel becomes available after uplink completes (for this task's perspective)
-                    # Note: In reality, channel may be used by other tasks between uplink and downlink
-                    v2v_channel_after_ul = FT_v2v_ul[i]
-                    
-                    # Step 3: V2V execution start time
-                    # Must wait for: (a) helper availability, (b) uplink completion, (c) predecessor dependencies
-                    v2v_exec_start_time = max(v2v_available_time, FT_v2v_ul[i])
-                    if len(task_graph.pre_task_sets[i]) != 0:
-                        # Predecessors can finish locally (FT_locally), on MEC (FT_wr), or on V2V (FT_v2v_exec)
-                        v2v_exec_start_time = max(v2v_exec_start_time,
-                                                  max([max(FT_locally[j], FT_wr[j], FT_v2v_exec[j]) 
-                                                       for j in task_graph.pre_task_sets[i]]))
-                    
-                    # Step 4: V2V execution
-                    exec_time = self.resource_cluster.v2v_execution_cost(task.processing_data_size)
-                    FT_v2v_exec[i] = v2v_exec_start_time + exec_time
-                    
-                    # Step 5: V2V downlink transmission
-                    # Must wait for: (a) execution completion, (b) channel availability
-                    # Channel availability is max of: (i) channel after this task's uplink, (ii) current global channel state
-                    # This accounts for potential channel usage by other tasks processed earlier
-                    v2v_dl_start_time = max(FT_v2v_exec[i], 
-                                           max(v2v_channel_after_ul, v2v_channel_available_time))
-                    T_v2v_dl[i] = self.resource_cluster.v2v_transmission_cost(task.transmission_data_size)
-                    FT_v2v_dl[i] = v2v_dl_start_time + T_v2v_dl[i]
-
-                    # Compare all three options and choose the best
-                    t_local = FT_locally[i]
-                    t_mec = FT_wr[i]
-                    t_v2v = FT_v2v_dl[i]
-                    
-                    if t_local <= t_mec and t_local <= t_v2v:
-                        action = 0  # Local execution
-                        local_avaliable_time = FT_locally[i]
-                        
-                        # Compute energy for local execution
-                        if self.resource_cluster.use_energy:
-                            total_energy += self.resource_cluster.compute_local_energy(T_l[i])
-                        
-                        FT_wr[i] = 0.0
-                        FT_cloud[i] = 0.0
-                        FT_ws[i] = 0.0
-                        FT_v2v_ul[i] = 0.0
-                        FT_v2v_exec[i] = 0.0
-                        FT_v2v_dl[i] = 0.0
-                        T_ul[i] = 0.0
-                        T_dl[i] = 0.0
-                        T_v2v_ul[i] = 0.0
-                        T_v2v_dl[i] = 0.0
-                    elif t_mec <= t_v2v:
-                        action = 1  # MEC offloading
-                        FT_locally[i] = 0.0
-                        cloud_avaliable_time = FT_cloud[i]
-                        ws_avaliable_time = FT_ws[i]
-                        
-                        # Compute energy for MEC offloading
-                        if self.resource_cluster.use_energy:
-                            total_energy += self.resource_cluster.compute_transmission_energy(T_ul[i], T_dl[i])
-                        
-                        FT_v2v_ul[i] = 0.0
-                        FT_v2v_exec[i] = 0.0
-                        FT_v2v_dl[i] = 0.0
-                        T_l[i] = 0.0
-                        T_v2v_ul[i] = 0.0
-                        T_v2v_dl[i] = 0.0
-                    else:
-                        action = 2  # V2V offloading
-                        FT_locally[i] = 0.0
-                        FT_wr[i] = 0.0
-                        FT_cloud[i] = 0.0
-                        FT_ws[i] = 0.0
-                        
-                        # Compute energy for V2V offloading
-                        if self.resource_cluster.use_energy:
-                            # V2V transmission energy (uses V2V-specific parameters)
-                            transmission_energy = self.resource_cluster.compute_v2v_transmission_energy(T_v2v_ul[i], T_v2v_dl[i])
-                            # V2V computation energy (on helper vehicle, less than local)
-                            computation_energy = self.resource_cluster.compute_v2v_energy(exec_time)
-                            # Total V2V energy
-                            total_energy += transmission_energy + computation_energy
-                        
-                        # Update V2V resource availability
-                        v2v_available_time = FT_v2v_exec[i]  # Helper vehicle becomes available after execution
-                        # Channel becomes available after downlink completes
-                        # Note: We use max() here because other tasks may have used the channel
-                        # between when we calculated v2v_dl_start_time and now
-                        v2v_channel_available_time = max(v2v_channel_available_time, FT_v2v_dl[i])
-                        T_l[i] = 0.0
-                        T_ul[i] = 0.0
-                        T_dl[i] = 0.0
-                    plan.append((i, action))
-
-                finish_time = max( max(FT_wr), max(FT_locally), max(FT_v2v_dl) )
+                plan, finish_time = self._earliest_of_three(task_graph, task_graph.prioritize_sequence)
                 plan_batchs.append(plan)
                 finish_time_plan.append(finish_time)
-                
-                # Store energy for this task graph
-                if self.resource_cluster.use_energy:
-                    energy_plan.append(total_energy)
-                else:
-                    energy_plan.append(0.0)
-
             finish_time_batchs.append(finish_time_plan)
             result_plan.append(plan_batchs)
-            energy_batchs.append(energy_plan)
+        return result_plan, finish_time_batchs
 
-        # Return based on energy flag for backward compatibility
-        if self.resource_cluster.use_energy:
-            return result_plan, finish_time_batchs, energy_batchs
-        else:
-            return result_plan, finish_time_batchs
+    def heft_solution(self):
+        """Same three-channel choice, ordered by the HEFT rank that includes V2V."""
+        result_plan = []
+        finish_time_batchs = []
+        for task_graph_batch in self.task_graphs_batchs:
+            plan_batchs = []
+            finish_time_plan = []
+            for task_graph in task_graph_batch:
+                self._use_graph_channel(task_graph)
+                order = self._heft_order(task_graph)
+                plan, finish_time = self._earliest_of_three(task_graph, order)
+                plan_batchs.append(plan)
+                finish_time_plan.append(finish_time)
+            finish_time_batchs.append(finish_time_plan)
+            result_plan.append(plan_batchs)
+        return result_plan, finish_time_batchs
 
     def calculate_optimal_solution(self):
         # Finding the optimal solution via exhausting search the solution space.
-        # Updated for 3 actions: 0 (local), 1 (MEC), 2 (V2V)
         def exhaustion_plans(n):
             plan_batch = []
 
-            for i in range(3**n):  # 3 actions: local, MEC, V2V
+            for i in range(2**n):
+                plan_str = bin(i)
                 plan = []
-                num = i
-                # Convert to base-3 representation
-                for _ in range(n):
-                    plan.append(num % 3)
-                    num //= 3
-                plan.reverse()  # Reverse to get correct order
+
+                for x in plan_str[2:]:
+                    plan.append(int(x))
+
+                while len(plan) < n:
+                    plan.insert(0, 0)
                 plan_batch.append(plan)
             return plan_batch
 
@@ -952,7 +647,7 @@ class OffloadingEnvironment(MetaEnv):
                     for action, task_id in zip(plan, task_graph.prioritize_sequence):
                         plan_sequence.append((task_id, action))
 
-                    cos, task_finish_time = self.get_scheduling_cost_step_by_step(plan_sequence, task_graph)
+                    cos, task_finish_time, _, _ = self.get_scheduling_cost_step_by_step(plan_sequence, task_graph)
                     plans_costs.append(task_finish_time)
 
                     prioritize_plan.append(plan_sequence)
@@ -979,15 +674,10 @@ class OffloadingEnvironment(MetaEnv):
             plan_sequence = []
 
             for action, task_id in zip(action_sequence,
-                                      task_graph.prioritize_sequence):
+                                       task_graph.prioritize_sequence):
                 plan_sequence.append((task_id, action))
 
-            # Call once after building the complete plan_sequence
-            # Handle both energy-enabled and energy-disabled cases
-            if self.resource_cluster.use_energy:
-                _, task_finish_time, _ = self.get_scheduling_cost_step_by_step(plan_sequence, task_graph)
-            else:
-                _, task_finish_time = self.get_scheduling_cost_step_by_step(plan_sequence, task_graph)
+                _, task_finish_time, _, _ = self.get_scheduling_cost_step_by_step(plan_sequence, task_graph)
 
             cost_batch.append(task_finish_time)
 
@@ -1019,30 +709,10 @@ class OffloadingEnvironment(MetaEnv):
 
         return running_cost
 
-    def get_all_v2v_execute_time(self):
-        """Calculate finish time when all tasks are offloaded to V2V helper"""
-        running_cost = []
-
-        for task_graph_batch, encode_batch in zip(self.task_graphs_batchs, self.encoder_batchs):
-            batch_size = encode_batch.shape[0]
-            sequence_length = encode_batch.shape[1]
-
-            scheduling_action = np.full(shape=(batch_size, sequence_length), fill_value=2, dtype=np.int32)
-            running_cost_batch = self.get_running_cost(scheduling_action, task_graph_batch)
-
-            running_cost.append(np.mean(running_cost_batch))
-
-        return running_cost
-
     def greedy_solution_for_current_task(self):
-        greedy_result = self.greedy_solution()
-        
-        if self.resource_cluster.use_energy:
-            result_plan, finish_time_batchs, energy_batchs = greedy_result
-            return result_plan[self.task_id], finish_time_batchs[self.task_id], energy_batchs[self.task_id]
-        else:
-            result_plan, finish_time_batchs = greedy_result
-            return result_plan[self.task_id], finish_time_batchs[self.task_id]
+        result_plan, finish_time_batchs = self.greedy_solution()
+
+        return result_plan[self.task_id], finish_time_batchs[self.task_id]
 
 
 

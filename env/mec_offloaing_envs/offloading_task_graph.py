@@ -1,5 +1,4 @@
 import numpy as np
-from graphviz import Digraph
 import json
 import pydotplus
 
@@ -223,17 +222,15 @@ class OffloadingTaskGraph(object):
             task = self.task_list[i]
             local_process_cost = task.processing_data_size / resource_cluster.mobile_process_capable
             up_link_cost = resource_cluster.up_transmission_cost(task.processing_data_size)
-            mec_process_cost = task.processing_data_size / resource_cluster.mec_process_capable
+            mec_process_cost = task.processing_data_size / resource_cluster.mec_process_capble
             down_link_cost = resource_cluster.dl_transmission_cost(task.transmission_data_size)
-            
-            # V2V costs (Phase 1: same model as MEC, no distance factor)
-            v2v_ul_cost = resource_cluster.v2v_transmission_cost(task.processing_data_size)
-            v2v_helper_cost = task.processing_data_size / resource_cluster.v2v_process_capable
-            v2v_dl_cost = resource_cluster.v2v_transmission_cost(task.transmission_data_size)
+            v2v_up_cost = resource_cluster.v2v_transmission_cost(task.processing_data_size)
+            v2v_exec_cost = resource_cluster.v2v_execution_cost(task.processing_data_size)
+            v2v_down_cost = resource_cluster.v2v_transmission_cost(task.transmission_data_size)
 
             task_embeding_vector = [i, local_process_cost, up_link_cost,
                                     mec_process_cost, down_link_cost,
-                                    v2v_ul_cost, v2v_helper_cost, v2v_dl_cost]
+                                    v2v_up_cost, v2v_exec_cost, v2v_down_cost]
 
             pre_task_index_set = []
             succs_task_index_set = []
@@ -255,7 +252,23 @@ class OffloadingTaskGraph(object):
             succs_task_index_set = succs_task_index_set[0:6]
             pre_task_index_set = pre_task_index_set[0:6]
 
-            point_vector = task_embeding_vector + pre_task_index_set + succs_task_index_set
+            d_g = float(getattr(self, "D_G", 0.0) or 0.0)
+            deadline = float(getattr(task, "deadline_s", 0.0) or 0.0)
+            kind = str(getattr(task, "deadline_type", "soft") or "soft")
+            klass = str(getattr(task, "criticality_class", "low") or "low")
+            weight = float(getattr(task, "tardiness_weight", 0.0) or 0.0)
+            deadline_vector = [
+                deadline / d_g if d_g > 0.0 else 0.0,
+                1.0 if kind == "soft" else 0.0,
+                1.0 if kind == "firm" else 0.0,
+                1.0 if kind == "hard" else 0.0,
+                1.0 if klass == "low" else 0.0,
+                1.0 if klass == "medium" else 0.0,
+                1.0 if klass == "high" else 0.0,
+                weight / 2.0,
+            ]
+
+            point_vector = task_embeding_vector + pre_task_index_set + succs_task_index_set + deadline_vector
             point_sequence.append(point_vector)
 
         return point_sequence
@@ -264,8 +277,19 @@ class OffloadingTaskGraph(object):
         point_sequence = self.encode_point_sequence_with_cost(resource_cluster)
 
         prioritize_point_sequence = []
-        for task_id in sorted_task:
-            prioritize_point_sequence.append(point_sequence[task_id])
+        order = list(sorted_task)
+        for task_id in order:
+            prioritize_point_sequence.append(list(point_sequence[task_id]))
+
+        position = {task_id: index for index, task_id in enumerate(order)}
+        width = 20
+        adjacency = [[0.0] * width for _ in order]
+        for index, task_id in enumerate(order):
+            for succ in self.succ_task_sets[task_id]:
+                if succ in position and position[succ] < width:
+                    adjacency[index][position[succ]] = 1.0
+        for index in range(len(prioritize_point_sequence)):
+            prioritize_point_sequence[index].extend(adjacency[index])
 
         return prioritize_point_sequence
 
@@ -304,13 +328,10 @@ class OffloadingTaskGraph(object):
         for i, task in enumerate(self.task_list):
             t_locally = task.processing_data_size / resource_cluster.mobile_process_capable
             t_mec = resource_cluster.up_transmission_cost(task.processing_data_size) + \
-                    task.processing_data_size / resource_cluster.mec_process_capable + \
+                    task.processing_data_size / resource_cluster.mec_process_capble + \
                     resource_cluster.dl_transmission_cost(task.transmission_data_size)
-            t_v2v = resource_cluster.v2v_transmission_cost(task.processing_data_size) + \
-                    task.processing_data_size / resource_cluster.v2v_process_capable + \
-                    resource_cluster.v2v_transmission_cost(task.transmission_data_size)
 
-            w[i] = min(t_locally, t_mec, t_v2v)
+            w[i] = min(t_locally, t_mec)
 
         rank_dict = [-1] * self.task_number
         def rank(task_index):
@@ -332,6 +353,7 @@ class OffloadingTaskGraph(object):
         return sort
 
     def render(self, path):
+        from graphviz import Digraph
         dot = Digraph(comment='DAG')
 
         # str(self.task_list[i].running_time)

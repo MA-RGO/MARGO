@@ -1,0 +1,67 @@
+\begin{thebibliography}{99}
+
+\bibitem{r1} Arabnejad, H., Barbosa, J.G.: List Scheduling Algorithm for Heterogeneous Systems by an Optimistic Cost Table. IEEE Transactions on Parallel and Distributed Systems 25(3), 682--694 (2014). \url{https://doi.org/10.1109/TPDS.2013.57}
+
+\bibitem{r3} Cao, Z., Deng, X., Yue, S., Jiang, P., Ren, J., Gui, J.: Dependent Task Offloading in Edge Computing Using GNN and Deep Reinforcement Learning. IEEE Internet of Things Journal 11(12), 21632--21646 (2024). \url{https://doi.org/10.1109/JIOT.2024.3374969}
+
+\bibitem{r6} Dai, P., Huang, Y., Hu, K., Wu, X., Xing, H., Yu, Z.: Meta Reinforcement Learning for Multi-Task Offloading in Vehicular Edge Computing. IEEE Transactions on Mobile Computing 23(3), 2123--2138 (2024). \url{https://doi.org/10.1109/tmc.2023.3247579}
+
+\bibitem{r7} Dai, Y., Xu, D., Maharjan, S., Zhang, Y.: Joint Offloading and Resource Allocation in Vehicular Edge Computing and Networks. arXiv preprint arXiv:1807.08718 (2018)
+
+\bibitem{r8} Deng, X., Yang, H., Zhang, J., Gui, J., Lin, S., Wang, X., Min, G.: Task Offloading in Internet of Vehicles: A DRL-Based Approach With Representation Learning for DAG Scheduling. IEEE Transactions on Mobile Computing 24(6), 5045--5060 (2025). \url{https://doi.org/10.1109/TMC.2025.3531887}
+
+\bibitem{r9} Fan, W., Su, Y., Liu, J., Li, S., Huang, W., Wu, F., Liu, Y.: Joint Task Offloading and Resource Allocation for Vehicular Edge Computing Based on V2I and V2V Modes. IEEE Transactions on Intelligent Transportation Systems 24(4), 4277--4292 (2023). \url{https://doi.org/10.1109/tits.2022.3230430}
+
+\bibitem{r10} Finn, C., Abbeel, P., Levine, S.: Model-Agnostic Meta-Learning for Fast Adaptation of Deep Networks. arXiv preprint arXiv:1703.03400 (2017)
+
+\bibitem{r12} Hamilton, W.L., Ying, R., Leskovec, J.: Inductive representation learning on large graphs. In: Advances in Neural Information Processing Systems. vol. 30 (2017), arXiv:1706.02216
+
+\bibitem{r13} Hottung, A., Kwon, Y.D., Tierney, K.: Efficient Active Search for Combinatorial Optimization Problems. In: Proceedings of the 10th International Conference on Learning Representations (ICLR) (2022)
+
+\bibitem{r15} Huang, Y., Luo, J., Wang, X.: Heterogeneous Tasks Offloading in Vehicular Edge Computing: A Federated Meta Deep Reinforcement Learning Approach. arXiv preprint \url{https://arxiv.org/abs/2605.18437} (2026)
+
+\bibitem{r17} Kool, W., van Hoof, H., Welling, M.: Attention, Learn to Solve Routing Problems! In: International Conference on Learning Representations (ICLR) (2019)
+
+\bibitem{r21} Li, Y., Li, J., Lv, Z., Li, H., Wang, Y., Xu, Z.: GASTO: A Fast Adaptive Graph Learning Framework for Edge Computing Empowered Task Offloading. IEEE Transactions on Network and Service Management 20(2), 932--944 (2023). \url{https://doi.org/10.1109/tnsm.2023.3250395}
+
+\bibitem{r22} Li, Y., Tang, C., Hou, B., Jiang, F., Fu, Y.: Transformer and Meta-Reinforcement Learning-Based Task Offloading for MEC Systems in Dynamic Environments. IEEE Access 14, 66149--66161 (2026). \url{https://doi.org/10.1109/access.2025.3550183}
+
+\bibitem{r25} Liao, Z., Liu, Y., Zheng, B., Tang, X.: DAMRL: A dependency-aware meta reinforcement learning framework for adaptive task offloading in vehicular edge computing. Future Generation Computer Systems 186, 108740 (2027). \url{https://doi.org/10.1016/j.future.2026.108740}
+
+\bibitem{r26} Liu, Z., Huang, L., Gao, Z., Luo, M., Hosseinalipour, S., Dai, H.: GA-DRL: Graph neural network-augmented deep reinforcement learning for DAG task scheduling over dynamic vehicular clouds. IEEE Transactions on Network and Service Management 21(4), 4226--4242 (2024). \url{https://doi.org/10.1109/tnsm.2024.3387707}
+
+\bibitem{r27} Luong, T., Pham, H., Manning, C.D.: Effective Approaches to Attention-based Neural Machine Translation. In: Proceedings of the 2015 Conference on Empirical Methods in Natural Language Processing. pp. 1412--1421. Association for Computational Linguistics (2015). \url{https://doi.org/10.18653/v1/d15-1166}
+
+\bibitem{r28} Mao, H., Schwarzkopf, M., Venkatakrishnan, S.B., Meng, Z., Alizadeh, M.: Learning Scheduling Algorithms for Data Processing Clusters. In: Proceedings of the ACM Special Interest Group on Data Communication (SIGCOMM). pp. 270--288 (2019). \url{https://doi.org/10.1145/3341302.3342080}
+
+\bibitem{r30} Nichol, A., Achiam, J., Schulman, J.: On First-Order Meta-Learning Algorithms. arXiv preprint arXiv:1803.02999 (2018)
+
+\bibitem{r31} Oh, J., Guo, Y., Singh, S., Lee, H.: Self-Imitation Learning. In: Proceedings of the 35th International Conference on Machine Learning (ICML). PMLR, vol. 80, pp. 3878--3887 (2018)
+
+\bibitem{r32} Pan, S., Zhang, Z., Zhang, Z., Zeng, D.: Dependency-Aware Computation Offloading in Mobile Edge Computing: A Reinforcement Learning Approach. IEEE Access 7, 134742--134753 (2019). \url{https://doi.org/10.1109/access.2019.2942052}
+
+\bibitem{r33} Perron, L., Furnon, V.: OR-Tools. \url{https://developers.google.com/optimization/}, version 9.15
+
+\bibitem{r37} Rennie, S.J., Marcheret, E., Mroueh, Y., Ross, J., Goel, V.: Self-Critical Sequence Training for Image Captioning. In: 2017 IEEE Conference on Computer Vision and Pattern Recognition (CVPR). pp. 1179--1195. IEEE (2017). \url{https://doi.org/10.1109/cvpr.2017.131}
+
+\bibitem{r39} Schulman, J., Moritz, P., Levine, S., Jordan, M., Abbeel, P.: High-Dimensional Continuous Control Using Generalized Advantage Estimation. In: Proceedings of the 4th International Conference on Learning Representations (ICLR) (2016)
+
+\bibitem{r40} Schulman, J., Wolski, F., Dhariwal, P., Radford, A., Klimov, O.: Proximal Policy Optimization Algorithms. arXiv preprint arXiv:1707.06347 (2017)
+
+\bibitem{r44} Son, J., Kim, M., Kim, H., Park, J.: Meta-SAGE: Scale Meta-Learning Scheduled Adaptation with Guided Exploration for Mitigating Scale Shift on Combinatorial Optimization. In: Proceedings of the 40th International Conference on Machine Learning (ICML). PMLR, vol. 202, pp. 32194--32210 (2023)
+
+\bibitem{r45} Topcuoglu, H., Hariri, S., Wu, M.Y.: Performance-effective and low-complexity task scheduling for heterogeneous computing. IEEE Transactions on Parallel and Distributed Systems 13(3), 260--274 (2002). \url{https://doi.org/10.1109/71.993206}
+
+\bibitem{r46} Wang, H., Lv, T., Lin, Z., Zeng, J.: Energy-Delay Minimization of Task Migration Based on Game Theory in MEC-Assisted Vehicular Networks. IEEE Transactions on Vehicular Technology 71(8), 8175--8188 (2022). \url{https://doi.org/10.1109/TVT.2022.3175238}
+
+\bibitem{r47} Wang, J., Hu, J., Min, G., Zomaya, A.Y., Georgalas, N.: Fast Adaptive Task Offloading in Edge Computing Based on Meta Reinforcement Learning. IEEE Transactions on Parallel and Distributed Systems 32(1), 242--253 (2021). \url{https://doi.org/10.1109/tpds.2020.3014896}, Code: \url{https://github.com/linkpark/metarl-offloading}
+
+\bibitem{r48} Wang, K., Wang, X., Liu, X., Jolfaei, A.: Task offloading strategy based on reinforcement learning computing in edge computing architecture of Internet of Vehicles. IEEE Access 8, 173779--173789 (2020). \url{https://doi.org/10.1109/ACCESS.2020.3023939}
+
+\bibitem{r53} Xu, K., Li, C., Tian, Y., Sonobe, T., Kawarabayashi, K.-i., Jegelka, S.: Representation learning on graphs with jumping knowledge networks. In: Proceedings of the 35th International Conference on Machine Learning. Proceedings of Machine Learning Research, vol. 80, pp. 5453--5462. PMLR (2018)
+
+\bibitem{r54} Xu, K., Wu, L., Wang, Z., Feng, Y., Witbrock, M., Sheinin, V.: Graph2Seq: Graph to Sequence Learning with Attention-based Neural Networks. arXiv preprint arXiv:1804.00823 (2018)
+
+\bibitem{r55} Yang, P., Zheng, T., Zhang, S., Lv, W., Zeng, H., Li, H., Wang, Q.: Graph-meta-reinforcement-learning-based algorithm for task offloading in vehicular edge--cloud collaboration. IEEE Transactions on Vehicular Technology 75(5), 8320--8335 (2026). \url{https://doi.org/10.1109/TVT.2025.3626007}
+
+\end{thebibliography}

@@ -56,7 +56,7 @@ with **makespan** \(C_{latency}\) and **total energy** \(C_{energy}\); default \
 
 Graphs are stored as **Graphviz (`.gv`)** files. Each distribution lives under a path like:
 
-`env/mec_offloaing_envs/data/meta_offloading_20/offload_random20_<id>/random.20.<i>.gv`  
+`env/mec_offloaing_envs/data/meta_offloading_20/offload_random20_<id>/random.20.<i>.gv`
 for `i = 0..99`. The environment loads batches of graphs from these paths; the trainer uses 19 such distribution paths (see `meta_trainer.py`), and the evaluator uses a single path (e.g. `offload_random20_12`) for fine-tuning and evaluation.
 
 Task features are **20-D** per task (see paper): task index, local/MEC/V2V timing terms, and up to 6 predecessor and 6 successor indices (padding with -1). The simulator orders tasks by a rank-based prioritization (critical-path style) for scheduling.

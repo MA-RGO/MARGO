@@ -2,8 +2,6 @@
 
 import tensorflow as tf
 import numpy as np
-from utils.mpi_adam_optimizer import MpiAdamOptimizer
-from mpi4py import MPI
 from policies.meta_seq2seq_policy import Seq2SeqPolicy
 import itertools
 

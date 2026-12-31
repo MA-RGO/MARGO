@@ -1,6 +1,5 @@
 import tensorflow as tf
 from .inits import zeros
-# import configure as conf  # Commented out - not needed for encoder
 
 _LAYER_UIDS = {}
 

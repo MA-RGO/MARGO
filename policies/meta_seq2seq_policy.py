@@ -4,21 +4,37 @@ import joblib
 import numpy as np
 import tensorflow as tf
 import policies.model_helper as model_helper
-from policies.graph2seq_encoder import create_graph2seq_encoder
 
 from tensorflow.python.ops import control_flow_ops
 from tensorflow.python.ops import math_ops
 from tensorflow.python.framework import ops
 from tensorflow.python.ops.distributions import categorical
 from policies.distributions.categorical_pd import CategoricalPd
+from policies.decoder_clocks import (
+    CLOCK_DIM,
+    N_TASKS,
+    ClockStateCell,
+    apply_clocks,
+    clock_sequence,
+    initial_clocks,
+    normalized_encoder_inputs,
+    read_clocks,
+)
 import utils as U
 from utils.utils import zipsame
 
 tf.get_logger().setLevel('WARNING')
 
-class FixedSequenceLearningSampleEmbedingHelper(tf.contrib.seq2seq.SampleEmbeddingHelper):
-    def __init__(self, sequence_length, embedding, start_tokens, end_token, softmax_temperature=None, seed=None):
-        super(FixedSequenceLearningSampleEmbedingHelper, self).__init__(
+class ResourceClockHelper(tf.contrib.seq2seq.SampleEmbeddingHelper):
+    """Action embedding plus the eight resource clocks.
+
+    Sample mode draws an action. Greedy mode takes argmax. Both run for
+    `sequence_length` steps. The end token is not a valid action.
+    """
+
+    def __init__(self, sequence_length, embedding, start_tokens, end_token,
+                 obs, scale, mode, softmax_temperature=None, seed=None):
+        super(ResourceClockHelper, self).__init__(
             embedding, start_tokens, end_token, softmax_temperature, seed
         )
         self._sequence_length = ops.convert_to_tensor(
@@ -27,38 +43,53 @@ class FixedSequenceLearningSampleEmbedingHelper(tf.contrib.seq2seq.SampleEmbeddi
             raise ValueError(
                 "Expected sequence_length to be a vector, but received shape: %s" %
                 self._sequence_length.get_shape())
+        self._obs = obs
+        self._scale = scale
+        self._mode = mode
+
+    def initialize(self, name=None):
+        finished = math_ops.equal(self._sequence_length, 0)
+        clocks = initial_clocks(self._obs, self._scale)
+        embedding = self._embedding_fn(self._start_tokens)
+        return finished, tf.concat([embedding, clocks], axis=-1)
 
     def sample(self, time, outputs, state, name=None):
-        """sample for SampleEmbeddingHelper."""
-        del time, state  # unused by sample_fn
-        # Outputs are logits, we sample instead of argmax (greedy).
+        del time, state
         if not isinstance(outputs, ops.Tensor):
             raise TypeError("Expected outputs to be a single Tensor, got: %s" %
                             type(outputs))
+        if self._mode == "greedy":
+            return math_ops.argmax(outputs, axis=-1, output_type=tf.int32)
         if self._softmax_temperature is None:
             logits = outputs
         else:
             logits = outputs / self._softmax_temperature
-
         sample_id_sampler = categorical.Categorical(logits=logits)
-        sample_ids = sample_id_sampler.sample(seed=self._seed)
-
-        return sample_ids
+        return sample_id_sampler.sample(seed=self._seed)
 
     def next_inputs(self, time, outputs, state, sample_ids, name=None):
-        """next_inputs_fn for GreedyEmbeddingHelper."""
-        del outputs  # unused by next_inputs_fn
-
+        del outputs
+        attention, finishes, frees = state
         next_time = time + 1
         finished = (next_time >= self._sequence_length)
         all_finished = math_ops.reduce_all(finished)
 
-        next_inputs = control_flow_ops.cond(
-            all_finished,
-            # If we're finished, the next_inputs value doesn't matter
-            lambda: self._start_inputs,
-            lambda: self._embedding_fn(sample_ids))
-        return (finished, next_inputs, state)
+        def _live():
+            new_finishes, new_frees = apply_clocks(
+                finishes, frees, self._obs, time, sample_ids)
+            clocks = read_clocks(
+                new_finishes, new_frees, self._obs, next_time, self._scale)
+            embedding = self._embedding_fn(sample_ids)
+            return new_finishes, new_frees, tf.concat([embedding, clocks], axis=-1)
+
+        def _dead():
+            embedding = self._embedding_fn(self._start_tokens)
+            pad = tf.zeros([tf.shape(embedding)[0], CLOCK_DIM], dtype=embedding.dtype)
+            return finishes, frees, tf.concat([embedding, pad], axis=-1)
+
+        new_finishes, new_frees, nxt = control_flow_ops.cond(
+            all_finished, _dead, _live)
+        return finished, nxt, (attention, new_finishes, new_frees)
 
 
 class Seq2SeqNetwork():
@@ -102,8 +133,10 @@ class Seq2SeqNetwork():
                  self.encoder_hidden_unit],
                 -1.0, 1.0), dtype=tf.float32)
 
-            # using a fully connected layer as embeddings
-            self.encoder_embeddings = tf.contrib.layers.fully_connected(self.encoder_inputs,
+            # One scale per graph for the seven service times, then the
+            # linear layer. Adjacency stays on the raw observation.
+            self._norm_inputs, self.time_scale = normalized_encoder_inputs(self.encoder_inputs)
+            self.encoder_embeddings = tf.contrib.layers.fully_connected(self._norm_inputs,
                                                                         self.encoder_hidden_unit,
                                                                         activation_fn = None,
                                                                         scope="encoder_embeddings",
@@ -118,15 +151,10 @@ class Seq2SeqNetwork():
 
             self.output_layer = tf.compat.v1.layers.Dense(self.n_features, use_bias=False, name="output_projection")
 
-            # Use Graph2Seq encoder instead of original encoder
-            self.encoder_outputs, self.encoder_state = create_graph2seq_encoder(
-                encoder_inputs=self.encoder_embeddings,
-                encoder_units=self.encoder_hidden_unit,
-                num_layers=self.num_layers,
-                is_bidirectional=self.is_bidencoder,
-                mode=self.mode,
-                scope_name="encoder"
-            )
+            if self.is_bidencoder:
+                self.encoder_outputs, self.encoder_state = self.create_bidrect_encoder(hparams)
+            else:
+                self.encoder_outputs, self.encoder_state = self.create_encoder(hparams)
 
             # training decoder
             self.decoder_outputs, self.decoder_state = self.create_decoder(hparams, self.encoder_outputs,
@@ -206,20 +234,19 @@ class Seq2SeqNetwork():
     def logp(self):
         return -self.neglogp()
 
-    # DEPRECATED: Original encoder cell builder - replaced by Graph2Seq encoder
-    # def _build_encoder_cell(self, hparams, num_layers, num_residual_layers, base_gpu=0):
-    #     """Build a multi-layer RNN cell that can be used by encoder."""
-    #     return model_helper.create_rnn_cell(
-    #         unit_type=hparams.unit_type,
-    #         num_units=hparams.encoder_units,
-    #         num_layers=num_layers,
-    #         num_residual_layers=num_residual_layers,
-    #         forget_bias=hparams.forget_bias,
-    #         dropout=hparams.dropout,
-    #         num_gpus=hparams.num_gpus,
-    #         mode=self.mode,
-    #         base_gpu=base_gpu,
-    #         single_cell_fn=self.single_cell_fn)
+    def _build_encoder_cell(self, hparams, num_layers, num_residual_layers, base_gpu=0):
+        """Build a multi-layer RNN cell that can be used by encoder."""
+        return model_helper.create_rnn_cell(
+            unit_type=hparams.unit_type,
+            num_units=hparams.encoder_units,
+            num_layers=num_layers,
+            num_residual_layers=num_residual_layers,
+            forget_bias=hparams.forget_bias,
+            dropout=hparams.dropout,
+            num_gpus=hparams.num_gpus,
+            mode=self.mode,
+            base_gpu=base_gpu,
+            single_cell_fn=self.single_cell_fn)
 
     def _build_decoder_cell(self, hparams, num_layers, num_residual_layers, base_gpu=0):
         """Build a multi-layer RNN cell that can be used by decoder"""
@@ -235,88 +262,75 @@ class Seq2SeqNetwork():
             base_gpu=base_gpu,
             single_cell_fn=self.single_cell_fn)
 
-    # DEPRECATED: Original RNN encoder - replaced by Graph2Seq encoder
-    # def create_encoder(self, hparams):
-    #     # Build RNN cell
-    #     with tf.compat.v1.variable_scope("encoder", reuse=tf.compat.v1.AUTO_REUSE) as scope:
-    #         encoder_cell = self._build_encoder_cell(hparams=hparams,
-    #                                                 num_layers=self.num_layers,
-    #                                                 num_residual_layers=self.num_residual_layers)
-    #
-    #         # encoder_cell = tf.contrib.rnn.GRUCell(self.encoder_hidden_unit)
-    #         # currently only consider the normal dynamic rnn
-    #         encoder_outputs, encoder_state = tf.nn.dynamic_rnn(
-    #             cell=encoder_cell,
-    #             sequence_length = None,
-    #             inputs=self.encoder_embeddings,
-    #             dtype=tf.float32,
-    #             time_major=self.time_major,
-    #             swap_memory=True,
-    #             scope=scope
-    #         )
-    #
-    #     return encoder_outputs, encoder_state
+    def create_encoder(self, hparams):
+        from policies.graph2seq_encoder import create_graph2seq_encoder
+        with tf.compat.v1.variable_scope("encoder", reuse=tf.compat.v1.AUTO_REUSE):
+            return create_graph2seq_encoder(
+                encoder_inputs=self.encoder_embeddings,
+                raw_inputs=self.encoder_inputs,
+                hidden_dim=self.encoder_hidden_unit,
+                num_decoder_layers=self.num_layers)
 
-    # DEPRECATED: Original bidirectional RNN encoder - replaced by Graph2Seq encoder
-    # def create_bidrect_encoder(self, hparams):
-    #     with tf.compat.v1.variable_scope("encoder", reuse=tf.compat.v1.AUTO_REUSE) as scope:
-    #         num_bi_layers = int(self.num_layers / 2)
-    #         num_bi_residual_layers = int(self.num_residual_layers / 2)
-    #         forward_cell = self._build_encoder_cell(hparams=hparams,
-    #                                                 num_layers=num_bi_layers,
-    #                                                 num_residual_layers=num_bi_residual_layers)
-    #         backward_cell = self._build_encoder_cell(hparams=hparams,
-    #                                                  num_layers=num_bi_layers,
-    #                                                  num_residual_layers=num_bi_residual_layers)
-    #
-    #         bi_outputs, bi_state = tf.nn.bidirectional_dynamic_rnn(
-    #             forward_cell,
-    #             backward_cell,
-    #             inputs=self.encoder_embeddings,
-    #             time_major=self.time_major,
-    #             swap_memory=True,
-    #             dtype=tf.float32)
-    #
-    #         encoder_outputs = tf.concat(bi_outputs, -1)
-    #
-    #         if num_bi_layers == 1:
-    #             encoder_state = bi_state
-    #         else:
-    #             encoder_state = []
-    #             for layer_id in range(num_bi_layers):
-    #                 encoder_state.append(bi_state[0][layer_id])  # forward
-    #                 encoder_state.append(bi_state[1][layer_id])  # backward
-    #
-    #             encoder_state = tuple(encoder_state)
-    #
-    #         return encoder_outputs, encoder_state
+    def create_bidrect_encoder(self, hparams):
+        with tf.compat.v1.variable_scope("encoder", reuse=tf.compat.v1.AUTO_REUSE) as scope:
+            num_bi_layers = int(self.num_layers / 2)
+            num_bi_residual_layers = int(self.num_residual_layers / 2)
+            forward_cell = self._build_encoder_cell(hparams=hparams,
+                                                    num_layers=num_bi_layers,
+                                                    num_residual_layers=num_bi_residual_layers)
+            backward_cell = self._build_encoder_cell(hparams=hparams,
+                                                     num_layers=num_bi_layers,
+                                                     num_residual_layers=num_bi_residual_layers)
+
+            bi_outputs, bi_state = tf.nn.bidirectional_dynamic_rnn(
+                forward_cell,
+                backward_cell,
+                inputs=self.encoder_embeddings,
+                time_major=self.time_major,
+                swap_memory=True,
+                dtype=tf.float32)
+
+            encoder_outputs = tf.concat(bi_outputs, -1)
+
+            if num_bi_layers == 1:
+                encoder_state = bi_state
+            else:
+                encoder_state = []
+                for layer_id in range(num_bi_layers):
+                    encoder_state.append(bi_state[0][layer_id])  # forward
+                    encoder_state.append(bi_state[1][layer_id])  # backward
+
+                encoder_state = tuple(encoder_state)
+
+            return encoder_outputs, encoder_state
+
+    def _with_clock_state(self, inner_state):
+        batch = tf.shape(self.encoder_inputs)[0]
+        finishes = tf.zeros([batch, N_TASKS, 7], dtype=tf.float32)
+        frees = tf.zeros([batch, 7], dtype=tf.float32)
+        return (inner_state, finishes, frees)
 
     def create_decoder(self, hparams, encoder_outputs, encoder_state, model):
         with tf.compat.v1.variable_scope("decoder", reuse=tf.compat.v1.AUTO_REUSE) as decoder_scope:
-            if model == "greedy":
-                helper = tf.contrib.seq2seq.GreedyEmbeddingHelper(
-                    self.embeddings,
-                    # Batchsize * Start_token
-                    start_tokens=tf.fill([tf.size(self.decoder_full_length)], self.start_token),
-                    end_token=self.end_token
-                )
-
-            elif model == "sample":
-                helper = FixedSequenceLearningSampleEmbedingHelper(
+            start_tokens = tf.fill([tf.size(self.decoder_full_length)], self.start_token)
+            if model == "greedy" or model == "sample":
+                helper = ResourceClockHelper(
                     sequence_length=self.decoder_full_length,
                     embedding=self.embeddings,
-                    start_tokens=tf.fill([tf.size(self.decoder_full_length)], self.start_token),
-                    end_token=self.end_token
+                    start_tokens=start_tokens,
+                    end_token=self.end_token,
+                    obs=self.encoder_inputs,
+                    scale=self.time_scale,
+                    mode=model,
                 )
-
-            elif model == "train":
-                helper = tf.contrib.seq2seq.TrainingHelper(
-                    self.decoder_embeddings,
-                    self.decoder_full_length,
-                    time_major=self.time_major)
             else:
+                # Teacher forcing. clocks[:, t] is the state after targets[:, :t].
+                # The embedding at t is the previous action, including the start token.
+                clocks = clock_sequence(
+                    self.encoder_inputs, self.decoder_targets, self.time_scale)
+                train_inputs = tf.concat([self.decoder_embeddings, clocks], axis=-1)
                 helper = tf.contrib.seq2seq.TrainingHelper(
-                    self.decoder_embeddings,
+                    train_inputs,
                     self.decoder_full_length,
                     time_major=self.time_major)
 
@@ -338,16 +352,19 @@ class Seq2SeqNetwork():
                     decoder_cell, attention_mechanism,
                     attention_layer_size=self.decoder_hidden_unit)
 
-                decoder_initial_state = (
+                attention_state = (
                     decoder_cell.zero_state(tf.size(self.decoder_full_length),
                                             dtype=tf.float32).clone(
                         cell_state=encoder_state))
+                decoder_initial_state = self._with_clock_state(attention_state)
+                decoder_cell = ClockStateCell(decoder_cell)
             else:
                 decoder_cell = self._build_decoder_cell(hparams=hparams,
                                                         num_layers=self.num_layers,
                                                         num_residual_layers=self.num_residual_layers)
 
-                decoder_initial_state = encoder_state
+                decoder_initial_state = self._with_clock_state(encoder_state)
+                decoder_cell = ClockStateCell(decoder_cell)
 
             decoder = tf.contrib.seq2seq.BasicDecoder(
                 cell=decoder_cell,
@@ -392,7 +409,7 @@ class Seq2SeqPolicy():
             num_layers=2,
             num_residual_layers=0,
             start_token=0,
-            end_token=2,
+            end_token=vocab_size,
             is_bidencoder=False
         )
 

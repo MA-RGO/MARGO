@@ -1,0 +1,11 @@
+task_set,updates,finetuning_drl_s,margo_s,provenance
+8,20,665.52,630.09,author-reported; fine-tuning logs unavailable
+12,20,649.91,609.1,author-reported; fine-tuning logs unavailable
+16,20,688.06,643.91,author-reported; fine-tuning logs unavailable
+20,20,806.86,785.71,author-reported; fine-tuning logs unavailable
+24,20,643.16,612.71,author-reported; fine-tuning logs unavailable
+8,100,665.5,608.81,author-reported; fine-tuning logs unavailable
+12,100,645.16,591.12,author-reported; fine-tuning logs unavailable
+16,100,667.35,629.22,author-reported; fine-tuning logs unavailable
+20,100,851.62,769.65,author-reported; fine-tuning logs unavailable
+24,100,629.73,593.65,author-reported; fine-tuning logs unavailable

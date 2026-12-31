@@ -1,0 +1,91 @@
+metric,method,task_set,mean,sd
+energy_j,All local,4,3669.8,
+energy_j,All local,8,3635.4,
+energy_j,All local,12,3787.8,
+energy_j,All local,16,3612.2,
+energy_j,All local,20,3716.4,
+energy_j,All local,24,3834.4,
+energy_j,All MEC,4,1528.4,
+energy_j,All MEC,8,1516.8,
+energy_j,All MEC,12,1574.0,
+energy_j,All MEC,16,1485.3,
+energy_j,All MEC,20,1540.9,
+energy_j,All MEC,24,1597.4,
+energy_j,All helper,4,3715.5,
+energy_j,All helper,8,3681.0,
+energy_j,All helper,12,3834.6,
+energy_j,All helper,16,3657.6,
+energy_j,All helper,20,3762.8,
+energy_j,All helper,24,3881.8,
+energy_j,Greedy,4,3180.7,
+energy_j,Greedy,8,3104.3,
+energy_j,Greedy,12,3206.3,
+energy_j,Greedy,16,3070.6,
+energy_j,Greedy,20,3278.3,
+energy_j,Greedy,24,3233.8,
+energy_j,MARGO,4,3135.3,4.7
+energy_j,MARGO,8,3068.7,4.0
+energy_j,MARGO,12,3190.7,0.5
+energy_j,MARGO,16,3008.9,1.4
+energy_j,MARGO,20,3162.8,24.2
+energy_j,MARGO,24,3214.9,1.7
+deadline_miss_rate,All local,4,0.9195,
+deadline_miss_rate,All local,8,0.9480,
+deadline_miss_rate,All local,12,0.9520,
+deadline_miss_rate,All local,16,0.8870,
+deadline_miss_rate,All local,20,0.8285,
+deadline_miss_rate,All local,24,0.9495,
+deadline_miss_rate,All MEC,4,0.9625,
+deadline_miss_rate,All MEC,8,0.9870,
+deadline_miss_rate,All MEC,12,0.9935,
+deadline_miss_rate,All MEC,16,0.9635,
+deadline_miss_rate,All MEC,20,0.9045,
+deadline_miss_rate,All MEC,24,0.9905,
+deadline_miss_rate,All helper,4,0.9405,
+deadline_miss_rate,All helper,8,0.9530,
+deadline_miss_rate,All helper,12,0.9845,
+deadline_miss_rate,All helper,16,0.9255,
+deadline_miss_rate,All helper,20,0.8990,
+deadline_miss_rate,All helper,24,0.9655,
+deadline_miss_rate,Greedy,4,0.4615,
+deadline_miss_rate,Greedy,8,0.7540,
+deadline_miss_rate,Greedy,12,0.8780,
+deadline_miss_rate,Greedy,16,0.5220,
+deadline_miss_rate,Greedy,20,0.2580,
+deadline_miss_rate,Greedy,24,0.8355,
+deadline_miss_rate,MARGO,4,0.4709,0.0029
+deadline_miss_rate,MARGO,8,0.7569,0.0074
+deadline_miss_rate,MARGO,12,0.8761,0.0020
+deadline_miss_rate,MARGO,16,0.5145,0.0070
+deadline_miss_rate,MARGO,20,0.2324,0.0028
+deadline_miss_rate,MARGO,24,0.8295,0.0015
+weighted_tardiness,All local,4,1.7031,
+weighted_tardiness,All local,8,2.8955,
+weighted_tardiness,All local,12,5.3729,
+weighted_tardiness,All local,16,1.9812,
+weighted_tardiness,All local,20,1.0282,
+weighted_tardiness,All local,24,4.6334,
+weighted_tardiness,All MEC,4,4.4863,
+weighted_tardiness,All MEC,8,6.7257,
+weighted_tardiness,All MEC,12,11.7834,
+weighted_tardiness,All MEC,16,5.0362,
+weighted_tardiness,All MEC,20,3.2041,
+weighted_tardiness,All MEC,24,10.4994,
+weighted_tardiness,All helper,4,1.9893,
+weighted_tardiness,All helper,8,3.1908,
+weighted_tardiness,All helper,12,5.6842,
+weighted_tardiness,All helper,16,2.2847,
+weighted_tardiness,All helper,20,1.3551,
+weighted_tardiness,All helper,24,4.9261,
+weighted_tardiness,Greedy,4,0.1855,
+weighted_tardiness,Greedy,8,0.4974,
+weighted_tardiness,Greedy,12,1.3832,
+weighted_tardiness,Greedy,16,0.2784,
+weighted_tardiness,Greedy,20,0.0813,
+weighted_tardiness,Greedy,24,1.0823,
+weighted_tardiness,MARGO,4,0.1658,0.0026
+weighted_tardiness,MARGO,8,0.4762,0.0064
+weighted_tardiness,MARGO,12,1.3435,0.0032
+weighted_tardiness,MARGO,16,0.2440,0.0017
+weighted_tardiness,MARGO,20,0.0626,0.0014
+weighted_tardiness,MARGO,24,1.0476,0.0024

@@ -1,15 +1,15 @@
 import numpy as np
 
+from env.mec_offloaing_envs.channel import IDLE_MEC_MBPS, IDLE_V2V_MBPS
 from env.mec_offloaing_envs.offloading_env import Resources
 from env.mec_offloaing_envs.offloading_env import OffloadingEnvironment
 from utils import utils
 
 if __name__ == "__main__":
-    resource_cluster = Resources(mec_process_capable=(10.0 * 1024 * 1024),
+    resource_cluster = Resources(mec_process_capable=(5.0 * 1024 * 1024),
                                  mobile_process_capable=(1.0 * 1024 * 1024),
-                                 bandwidth_up=7.0, bandwidth_dl=7.0,
-                                 v2v_process_capable=(1.0 * 1024 * 1024),  # Same as UE
-                                 v2v_bandwidth=5.0)  # Lower than MEC
+                                 bandwidth_up=IDLE_MEC_MBPS, bandwidth_dl=IDLE_MEC_MBPS,
+                                 bandwidth_v2v=IDLE_V2V_MBPS)
 
     env = OffloadingEnvironment(resource_cluster=resource_cluster,
                                 batch_size=100,
@@ -35,11 +35,10 @@ if __name__ == "__main__":
     print("avg optimal solution: ", np.mean(task_finish_time_batch))
     print("avg optimal solution: ", np.mean(cost))
 
-    resource_cluster = Resources(mec_process_capable=(10.0 * 1024 * 1024),
+    resource_cluster = Resources(mec_process_capable=(5.0 * 1024 * 1024),
                                  mobile_process_capable=(1.0 * 1024 * 1024),
-                                 bandwidth_up=7.0, bandwidth_dl=7.0,
-                                 v2v_process_capable=(1.0 * 1024 * 1024),  # Same as UE
-                                 v2v_bandwidth=5.0)  # Lower than MEC
+                                 bandwidth_up=IDLE_MEC_MBPS, bandwidth_dl=IDLE_MEC_MBPS,
+                                 bandwidth_v2v=IDLE_V2V_MBPS)
 
     env = OffloadingEnvironment(resource_cluster=resource_cluster,
                                 batch_size=100,
@@ -65,11 +64,10 @@ if __name__ == "__main__":
     print("avg optimal solution: ", np.mean(task_finish_time_batch))
     print("avg optimal solution: ", np.mean(cost))
 
-    resource_cluster = Resources(mec_process_capable=(10.0 * 1024 * 1024),
+    resource_cluster = Resources(mec_process_capable=(5.0 * 1024 * 1024),
                                  mobile_process_capable=(1.0 * 1024 * 1024),
-                                 bandwidth_up=7.0, bandwidth_dl=7.0,
-                                 v2v_process_capable=(1.0 * 1024 * 1024),  # Same as UE
-                                 v2v_bandwidth=5.0)  # Lower than MEC
+                                 bandwidth_up=IDLE_MEC_MBPS, bandwidth_dl=IDLE_MEC_MBPS,
+                                 bandwidth_v2v=IDLE_V2V_MBPS)
 
     env = OffloadingEnvironment(resource_cluster=resource_cluster,
                                 batch_size=100,
@@ -95,11 +93,10 @@ if __name__ == "__main__":
     print("avg optimal solution: ", np.mean(task_finish_time_batch))
     print("avg optimal solution: ", np.mean(cost))
 
-    resource_cluster = Resources(mec_process_capable=(10.0 * 1024 * 1024),
+    resource_cluster = Resources(mec_process_capable=(5.0 * 1024 * 1024),
                                  mobile_process_capable=(1.0 * 1024 * 1024),
-                                 bandwidth_up=7.0, bandwidth_dl=7.0,
-                                 v2v_process_capable=(1.0 * 1024 * 1024),  # Same as UE
-                                 v2v_bandwidth=5.0)  # Lower than MEC
+                                 bandwidth_up=IDLE_MEC_MBPS, bandwidth_dl=IDLE_MEC_MBPS,
+                                 bandwidth_v2v=IDLE_V2V_MBPS)
 
     env = OffloadingEnvironment(resource_cluster=resource_cluster,
                                 batch_size=100,
@@ -125,11 +122,10 @@ if __name__ == "__main__":
     print("avg optimal solution: ", np.mean(task_finish_time_batch))
     print("avg optimal solution: ", np.mean(cost))
 
-    resource_cluster = Resources(mec_process_capable=(10.0 * 1024 * 1024),
+    resource_cluster = Resources(mec_process_capable=(5.0 * 1024 * 1024),
                                  mobile_process_capable=(1.0 * 1024 * 1024),
-                                 bandwidth_up=7.0, bandwidth_dl=7.0,
-                                 v2v_process_capable=(1.0 * 1024 * 1024),  # Same as UE
-                                 v2v_bandwidth=5.0)  # Lower than MEC
+                                 bandwidth_up=IDLE_MEC_MBPS, bandwidth_dl=IDLE_MEC_MBPS,
+                                 bandwidth_v2v=IDLE_V2V_MBPS)
 
     env = OffloadingEnvironment(resource_cluster=resource_cluster,
                                 batch_size=100,
@@ -155,11 +151,10 @@ if __name__ == "__main__":
     print("avg optimal solution: ", np.mean(task_finish_time_batch))
     print("avg optimal solution: ", np.mean(cost))
 
-    resource_cluster = Resources(mec_process_capable=(10.0 * 1024 * 1024),
+    resource_cluster = Resources(mec_process_capable=(5.0 * 1024 * 1024),
                                  mobile_process_capable=(1.0 * 1024 * 1024),
-                                 bandwidth_up=7.0, bandwidth_dl=7.0,
-                                 v2v_process_capable=(1.0 * 1024 * 1024),  # Same as UE
-                                 v2v_bandwidth=5.0)  # Lower than MEC
+                                 bandwidth_up=IDLE_MEC_MBPS, bandwidth_dl=IDLE_MEC_MBPS,
+                                 bandwidth_v2v=IDLE_V2V_MBPS)
 
     env = OffloadingEnvironment(resource_cluster=resource_cluster,
                                 batch_size=100,
